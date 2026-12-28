@@ -137,10 +137,13 @@ class SettingsStore(context: Context) {
         prefs.edit().putInt(KEY_GOLIS_SIM_SLOT, slot).apply()
     }
 
-    fun getAppLockPin(): String? = runCatching { prefs.getString(KEY_APP_LOCK_PIN, null) }.getOrNull()
+    fun getGlobalMaxSendLimit(): Double =
+        prefs.getFloat(KEY_GLOBAL_MAX_SEND_LIMIT, 0.0f).toDouble()
 
-    fun setAppLockPin(pin: String) {
-        prefs.edit().putString(KEY_APP_LOCK_PIN, pin.trim()).apply()
+    fun setGlobalMaxSendLimit(amount: Double) {
+        if (amount.isFinite() && amount >= 0.0) {
+            prefs.edit().putFloat(KEY_GLOBAL_MAX_SEND_LIMIT, amount.toFloat()).apply()
+        }
     }
 
     private companion object {
@@ -163,6 +166,7 @@ class SettingsStore(context: Context) {
         const val KEY_SIM_SLOT = "amtel_sim_slot"
         const val KEY_GOLIS_SIM_SLOT = "golis_sim_slot"
         const val KEY_APP_LOCK_PIN = "app_lock_pin"
+        const val KEY_GLOBAL_MAX_SEND_LIMIT = "global_max_send_limit"
         const val DEFAULT_SENDERS = "898,192,EVCPlus,MYCASH,AMTEL"
         const val DEFAULT_LOW_BALANCE = 5.0f
     }

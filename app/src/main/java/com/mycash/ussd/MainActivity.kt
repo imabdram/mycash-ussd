@@ -395,10 +395,13 @@ private fun MainScaffold(app: MyCashApp) {
         }
     }
 
+    val globalLimit = app.settings.getGlobalMaxSendLimit()
+
     if (showAddCustomer) {
         CustomerDialog(
             title = "Add customer",
             initial = null,
+            globalLimit = globalLimit,
             onDismiss = { showAddCustomer = false },
             onSave = { name, mycash, sahal, payMode, maxSendLimit ->
                 scope.launch {
@@ -421,6 +424,7 @@ private fun MainScaffold(app: MyCashApp) {
         CustomerDialog(
             title = "Edit customer",
             initial = existing,
+            globalLimit = globalLimit,
             onDismiss = { editingCustomer = null },
             onSave = { name, mycash, sahal, payMode, maxSendLimit ->
                 scope.launch {
@@ -736,7 +740,13 @@ private fun ActivityTab(
     val filtered = remember(transactions, search, statusFilter) {
         val q = search.trim().lowercase()
         transactions.filter { tx ->
-            (statusFilter == null || tx.status == statusFilter) &&
+            val isUnmatched = tx.status == "UNMATCHED"
+            val matchesStatus = when (statusFilter) {
+                "UNMATCHED" -> isUnmatched
+                null -> !isUnmatched // "All" excludes unmatched/unknown payments per user request
+                else -> tx.status == statusFilter
+            }
+            matchesStatus &&
                 (q.isEmpty() ||
                     (tx.customerName?.lowercase()?.contains(q) == true) ||
                     tx.receivingNumber.contains(q) ||
@@ -984,6 +994,7 @@ private fun SettingsTab(
     var notifyFailed by remember { mutableStateOf(app.settings.isNotifyFailed()) }
     var notifyLowBalance by remember { mutableStateOf(app.settings.isNotifyLowBalance()) }
     var lowBalanceText by remember { mutableStateOf(app.settings.getLowBalanceThreshold().toString()) }
+    var globalLimitText by remember { mutableStateOf(app.settings.getGlobalMaxSendLimit().let { if (it > 0.0) it.toString() else "" }) }
 
     var simExpanded by remember { mutableStateOf(false) }
     var selectedSim by remember { mutableIntStateOf(app.settings.getSelectedSimSlot()) }
@@ -1051,6 +1062,60 @@ private fun SettingsTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Global Max Send Limit Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PastelIconBox(
+                        icon = Icons.Outlined.AccountBalanceWallet,
+                        tint = MyCashColors.BlueMid,
+                        background = MyCashColors.BlueSoft
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Global Max Send Limit",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MyCashColors.TextPrimary
+                        )
+                        Text(
+                            "Default max limit per transaction for all customers (0 for no limit)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MyCashColors.TextSecondary
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = globalLimitText,
+                    onValueChange = { globalLimitText = it },
+                    label = { Text("Global Limit ($ USD)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(
+                    onClick = {
+                        val limit = globalLimitText.trim().toDoubleOrNull() ?: 0.0
+                        app.settings.setGlobalMaxSendLimit(limit.coerceAtLeast(0.0))
+                        onMessage("Global limit saved ($$limit)")
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Save Global Limit")
+                }
+            }
+        }
+
         // Auto-send toggle
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -2009,6 +2074,7 @@ private fun NotificationToggleRow(
 private fun CustomerDialog(
     title: String,
     initial: CustomerEntity?,
+    globalLimit: Double,
     onDismiss: () -> Unit,
     onSave: (name: String, mycash: String, sahal: String, payMode: String, maxSendLimit: Double) -> Unit
 ) {
@@ -2017,7 +2083,13 @@ private fun CustomerDialog(
     var sahal by remember(initial) { mutableStateOf(initial?.sahalNumber.orEmpty()) }
     var payMode by remember(initial) { mutableStateOf(initial?.payMode ?: "BOTH") }
     var maxSendLimitText by remember(initial) {
-        mutableStateOf(if (initial != null && initial.maxSendLimit > 0.0) initial.maxSendLimit.toString() else "")
+        mutableStateOf(
+            when {
+                initial != null && initial.maxSendLimit > 0.0 -> initial.maxSendLimit.toString()
+                globalLimit > 0.0 -> globalLimit.toString()
+                else -> ""
+            }
+        )
     }
 
     val isMyCashValid = PhoneNormalizer.isMerchantNumber(mycash) || (mycash.length == 10 && mycash.startsWith("0"))
@@ -2148,11 +2220,7 @@ private fun CustomerDialog(
                             keyboardType = KeyboardType.Number
                         )
                         if ((mycash.isNotBlank() && !isMyCashValid) || (sahal.isNotBlank() && !isSahalValid)) {
-                            Text(
-                                "Phone numbers must be exactly 10 digits starting with 0 (or a valid 6-digit merchant number).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MyCashColors.Red
-                            )
+                            // Error validation check remains silent per requirement
                         }
                     }
 

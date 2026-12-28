@@ -75,7 +75,9 @@ class SmsReceiver : BroadcastReceiver() {
                 val outgoingTarget = routing.targetNumber
                 val modeAllowed = routing.modeAllowed
 
-                val limitExceeded = customer != null && customer.maxSendLimit > 0.0 && parsed.amount > customer.maxSendLimit
+                val globalLimit = app.settings.getGlobalMaxSendLimit()
+                val effectiveLimit = if (customer != null && customer.maxSendLimit > 0.0) customer.maxSendLimit else globalLimit
+                val limitExceeded = customer != null && effectiveLimit > 0.0 && parsed.amount > effectiveLimit
 
                 val status = when {
                     matches.size > 1 -> "UNMATCHED"
@@ -89,7 +91,7 @@ class SmsReceiver : BroadcastReceiver() {
                 val note = when {
                     matches.size > 1 -> "Multiple customers share this number"
                     customer == null -> "No matching customer for this ${if (incomingMyCash) "MyCash" else "Sahal/EVC"} number"
-                    limitExceeded -> "Amount $${"%.2f".format(parsed.amount)} exceeds customer send limit of $${"%.2f".format(customer.maxSendLimit)}"
+                    limitExceeded -> "Amount $${"%.2f".format(parsed.amount)} exceeds send limit of $${"%.2f".format(effectiveLimit)}"
                     !customer.isEnabled -> "Customer is paused"
                     !autoSend -> "Auto-send is turned off"
                     !modeAllowed -> "Send to customer via ${when (customer.payMode) { "MYCASH" -> "MyCash"; "SAHAL" -> "Sahal"; else -> "Both" }} only (same-wallet payment not sent)"
