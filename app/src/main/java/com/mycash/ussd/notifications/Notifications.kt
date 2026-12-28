@@ -41,6 +41,14 @@ object Notifications {
     }
 
     fun notifyTransfer(context: Context, title: String, message: String) {
+        val settings = SettingsStore(context)
+        val titleLower = title.lowercase()
+        val shouldNotify = when {
+            titleLower.contains("failed") -> settings.isNotifyFailed()
+            titleLower.contains("unconfirmed") || titleLower.contains("needs review") -> settings.isNotifyUnknownPayment()
+            else -> settings.isNotifyCustomerSent()
+        }
+        if (!shouldNotify) return
         if (!canPost(context)) return
         ensureChannels(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_TRANSFERS)
@@ -54,6 +62,8 @@ object Notifications {
     }
 
     fun notifyLowBalance(context: Context, provider: String, balance: Double, threshold: Double) {
+        val settings = SettingsStore(context)
+        if (!settings.isNotifyLowBalance()) return
         if (!canPost(context)) return
         ensureChannels(context)
         val msg = String.format(

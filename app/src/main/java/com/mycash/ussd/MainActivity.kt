@@ -1843,6 +1843,73 @@ private fun TransactionDetailDialog(
                     DetailRow("Date", DateFormat.getDateTimeInstance().format(Date(tx.timestamp)))
                     tx.note?.takeIf { it.isNotBlank() }?.let { DetailRow("Note", it) }
 
+                    // Transaction Diagnostics Section (Requirements 12A-G)
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MyCashColors.SurfaceVariant),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MyCashColors.Border)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "Transaction Diagnostics",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MyCashColors.TextPrimary
+                            )
+                            DetailRow("Status", tx.status)
+                            DetailRow("Provider Response", tx.note ?: "No carrier dialog or error recorded.")
+                            DetailRow(
+                                "Error Explanation",
+                                when {
+                                    tx.status == "SENT" -> "Success. Carrier confirmed the transaction."
+                                    tx.status == "UNCONFIRMED" -> "Timeout / Unknown outcome. PIN was submitted, but carrier response dialog was not read in time."
+                                    tx.status == "FAILED" && (tx.note?.contains("balance", true) == true) -> "Insufficient balance. Carrier rejected transaction due to low wallet funds."
+                                    tx.status == "FAILED" && (tx.note?.contains("PIN", true) == true) -> "Incorrect PIN. Carrier rejected transaction due to wrong PIN."
+                                    tx.status == "FAILED" -> "Provider or app execution error. Check note for details."
+                                    tx.status == "PAUSED" -> "Application rule hold (Auto-send disabled, customer paused, or wallet mode mismatch)."
+                                    tx.status == "UNMATCHED" -> "Customer lookup failed. Incoming number has no unique customer match."
+                                    else -> "Pending or queued for execution."
+                                }
+                            )
+                            DetailRow("Channel", "${tx.channel} (${if (tx.channel == "SAHAL") "Golis SIM" else "Amtel SIM"})")
+                            DetailRow("Fingerprint", tx.fingerprint.take(12) + "…")
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val report = buildString {
+                                append("MyCash USSD Transaction Report\n")
+                                append("ID: ${tx.id}\n")
+                                append("Status: ${tx.status}\n")
+                                append("Provider: ${tx.provider}\n")
+                                append("Amount: $${"%.2f".format(tx.amount)}\n")
+                                append("Channel: ${tx.channel}\n")
+                                append("Sender: ${tx.receivingNumber}\n")
+                                append("Target: ${tx.targetNumber ?: "—"}\n")
+                                tx.targetNumber?.takeIf { it.isNotBlank() }?.let {
+                                    append("USSD Code: ${UssdQueue.buildUssdCode(tx.channel, it, tx.amount)}\n")
+                                }
+                                append("Timestamp: ${DateFormat.getDateTimeInstance().format(Date(tx.timestamp))}\n")
+                                append("Diagnostics / Note: ${tx.note ?: "None"}\n")
+                            }
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Transaction Diagnostics", report))
+                            android.widget.Toast.makeText(context, "Diagnostics copied to clipboard", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MyCashColors.TextPrimary)
+                    ) {
+                        Text("Copy Diagnostics & Error Details", fontWeight = FontWeight.SemiBold)
+                    }
+
                     if (isRetryableStatus(tx.status)) {
                         OutlinedButton(
                             onClick = onRetry,
