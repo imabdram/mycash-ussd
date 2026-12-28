@@ -1774,6 +1774,7 @@ private fun TransactionDetailDialog(
     onRetry: () -> Unit,
     onDismissReview: () -> Unit
 ) {
+    val context = LocalContext.current
     val maxDialogHeight = (LocalConfiguration.current.screenHeightDp - 48).dp.coerceAtLeast(320.dp)
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -1846,7 +1847,7 @@ private fun TransactionDetailDialog(
                     // Transaction Diagnostics Section (Requirements 12A-G)
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MyCashColors.SurfaceVariant),
+                        colors = CardDefaults.cardColors(containerColor = MyCashColors.Border),
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, MyCashColors.Border)
                     ) {
@@ -1899,7 +1900,7 @@ private fun TransactionDetailDialog(
                                 append("Timestamp: ${DateFormat.getDateTimeInstance().format(Date(tx.timestamp))}\n")
                                 append("Diagnostics / Note: ${tx.note ?: "None"}\n")
                             }
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                             clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Transaction Diagnostics", report))
                             android.widget.Toast.makeText(context, "Diagnostics copied to clipboard", android.widget.Toast.LENGTH_SHORT).show()
                         },

@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.mycash.ussd.sms.CustomerMatchingTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-28T12:01:06" hostname="ABDIRAHMAN-PC" time="0.045">
-  <properties/>
-  <testcase name="MyCash SMS matches mycashNumber only and never falls back to sahalNumber" classname="com.mycash.ussd.sms.CustomerMatchingTest" time="0.042"/>
-  <testcase name="Sahal or EVC SMS matches sahalNumber only and never falls back to mycashNumber" classname="com.mycash.ussd.sms.CustomerMatchingTest" time="0.001"/>
-  <testcase name="primary wallet match still works normally" classname="com.mycash.ussd.sms.CustomerMatchingTest" time="0.002"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

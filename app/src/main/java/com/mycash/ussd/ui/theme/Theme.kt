@@ -31,6 +31,7 @@ object MyCashColors {
 
     val Surface = Color(0xFFFFFFFF)
     val Background = Color(0xFFF7F8FA)
+    val SurfaceVariant = Color(0xFFF3F4F6)
     val Border = Color(0xFFE5E7EB)
     val TextPrimary = Color(0xFF111827)
     val TextSecondary = Color(0xFF6B7280)

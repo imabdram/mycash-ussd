@@ -4,7 +4,7 @@
             "outputFile": "com.mycash.ussd.app-mergeDebugResources-53:/values-v21/values-v21.xml",
             "map": [
                 {
-                    "source": "C:\\Users\\dhom\\.gradle\\caches\\transforms-4\\d757e767086c22d5b693f4d641eac7be\\transformed\\core-1.13.1\\res\\values-v21\\values-v21.xml",
+                    "source": "C:\\Users\\dhom\\.gradle\\caches\\8.14\\transforms\\36a74cc9d9fe2467670b1f5a4b48541b\\transformed\\core-1.13.1\\res\\values-v21\\values-v21.xml",
                     "from": {
                         "startLines": "2,3,4,5,6,7,8,9,10,13",
                         "startColumns": "4,4,4,4,4,4,4,4,4,4",
