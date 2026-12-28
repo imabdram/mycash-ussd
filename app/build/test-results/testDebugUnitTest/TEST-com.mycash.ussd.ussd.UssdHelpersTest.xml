@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.mycash.ussd.ussd.UssdHelpersTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-28T12:01:07" hostname="ABDIRAHMAN-PC" time="0.01">
+  <properties/>
+  <testcase name="buildUssdCode selects merchant and wallet prefixes" classname="com.mycash.ussd.ussd.UssdHelpersTest" time="0.007"/>
+  <testcase name="PIN prompt detection rejects amount and number prompts" classname="com.mycash.ussd.ussd.UssdHelpersTest" time="0.001"/>
+  <testcase name="accountMatchesSubId matches exact and suffixed subscription ids only" classname="com.mycash.ussd.ussd.UssdHelpersTest" time="0.0"/>
+  <testcase name="phone package filter accepts dialers and telecom but rejects messaging or bank apps" classname="com.mycash.ussd.ussd.UssdHelpersTest" time="0.0"/>
+  <testcase name="formatAmountForUssd keeps documented table unchanged" classname="com.mycash.ussd.ussd.UssdHelpersTest" time="0.001"/>
+  <testcase name="carrier failure and success classification" classname="com.mycash.ussd.ussd.UssdHelpersTest" time="0.0"/>
+  <testcase name="confirm prompt and session code scoping" classname="com.mycash.ussd.ussd.UssdHelpersTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

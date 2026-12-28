@@ -1,0 +1,2378 @@
+package com.mycash.ussd
+
+import android.content.Context
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.hardware.fingerprint.FingerprintManager
+import android.os.Build
+import android.os.Bundle
+import android.os.CancellationSignal
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SimCard
+import androidx.compose.material.icons.outlined.Sms
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
+import androidx.room.withTransaction
+import com.mycash.ussd.data.CustomerEntity
+import com.mycash.ussd.data.LocalBackup
+import com.mycash.ussd.data.TransactionEntity
+import com.mycash.ussd.service.MyCashForegroundService
+import com.mycash.ussd.sms.PhoneNormalizer
+import com.mycash.ussd.ui.OnboardingScreen
+import com.mycash.ussd.ui.PermissionHelpers
+import com.mycash.ussd.ui.components.PastelIconBox
+import com.mycash.ussd.ui.components.StatusBadge
+import com.mycash.ussd.ui.theme.MyCashColors
+import com.mycash.ussd.ui.theme.MyCashTheme
+import com.mycash.ussd.ussd.UssdQueue
+import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Calendar
+import java.util.Date
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val app = application as MyCashApp
+        setContent {
+            MyCashTheme {
+                val onboardingDone by app.settings.onboardingDone.collectAsState()
+                var unlocked by remember {
+                    mutableStateOf(!app.settings.isAppLockEnabled() || app.settings.getPin().isNullOrEmpty())
+                }
+                when {
+                    !onboardingDone -> OnboardingScreen(
+                        settings = app.settings,
+                        onFinish = {}
+                    )
+                    !unlocked -> AppLockScreen(
+                        expectedPin = app.settings.getPin().orEmpty(),
+                        biometricEnabled = app.settings.isBiometricEnabled(),
+                        onUnlocked = { unlocked = true }
+                    )
+                    else -> {
+                        MyCashForegroundService.start(this@MainActivity)
+                        MainScaffold(app)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val app = application as MyCashApp
+        MyCashForegroundService.start(this)
+        app.queue.recoverQueued()
+    }
+}
+
+@Composable
+private fun MainScaffold(app: MyCashApp) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var showAddCustomer by remember { mutableStateOf(false) }
+    var editingCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val customers by app.database.customerDao().observeAll().collectAsState(initial = emptyList())
+    val transactions by app.database.transactionDao().observeRecent().collectAsState(initial = emptyList())
+    val autoSend by app.settings.autoSendEnabled.collectAsState()
+
+    val headerTitle = when (selectedTab) {
+        0 -> "Customers"
+        1 -> "MyCash"
+        else -> "Settings"
+    }
+
+    Scaffold(
+        containerColor = MyCashColors.Background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MyCashColors.HeaderGradient)
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = headerTitle,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.2f))
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = if (autoSend) "Auto-send ON" else "Paused",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        },
+        floatingActionButton = {
+            if (selectedTab == 0) {
+                FloatingActionButton(
+                    onClick = { showAddCustomer = true },
+                    containerColor = MyCashColors.Red,
+                    contentColor = Color.White,
+                    shape = CircleShape
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Add customer")
+                }
+            }
+        },
+        bottomBar = {
+            NavigationBar(
+                containerColor = MyCashColors.Surface,
+                tonalElevation = 4.dp
+            ) {
+                val itemColors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MyCashColors.Red,
+                    selectedTextColor = MyCashColors.Red,
+                    indicatorColor = MyCashColors.RedSoft,
+                    unselectedIconColor = MyCashColors.TextSecondary,
+                    unselectedTextColor = MyCashColors.TextSecondary
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Icon(Icons.Outlined.People, contentDescription = null) },
+                    label = { Text("Customers") },
+                    colors = itemColors
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    icon = { Icon(Icons.Outlined.History, contentDescription = null) },
+                    label = { Text("Activity") },
+                    colors = itemColors
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+                    label = { Text("Settings") },
+                    colors = itemColors
+                )
+            }
+        }
+    ) { padding ->
+        when (selectedTab) {
+            0 -> CustomersTab(
+                customers = customers,
+                modifier = Modifier.padding(padding),
+                onToggle = { customer ->
+                    scope.launch {
+                        app.database.customerDao().update(customer.copy(isEnabled = !customer.isEnabled))
+                    }
+                },
+                onDelete = { customer ->
+                    scope.launch { app.database.customerDao().delete(customer) }
+                },
+                onEdit = { customer ->
+                    editingCustomer = customer
+                },
+                onManualSend = { customer, amount, channel ->
+                    scope.launch {
+                        val label = if (channel == "SAHAL") "Sahal" else "MyCash"
+                        val rawTarget = if (channel == "SAHAL") customer.sahalNumber else customer.mycashNumber
+                        val target = PhoneNormalizer.normalize(rawTarget)
+                        if (target.length < 6 || amount <= 0.0 || !amount.isFinite()) {
+                            snackbarHostState.showSnackbar("Invalid $label number or amount for ${customer.name}")
+                            return@launch
+                        }
+                        val txId = app.database.transactionDao().insert(
+                            TransactionEntity(
+                                fingerprint = "manual-$channel-${customer.id}-${System.currentTimeMillis()}",
+                                customerId = customer.id,
+                                customerName = customer.name,
+                                provider = "MANUAL",
+                                receivingNumber = target,
+                                targetNumber = target,
+                                amount = amount,
+                                status = "QUEUED",
+                                note = "Manual transfer",
+                                channel = channel
+                            )
+                        )
+                        if (txId > 0L) {
+                            app.queue.enqueue(txId)
+                            snackbarHostState.showSnackbar("Queued $label $${"%.2f".format(amount)} to ${customer.name}")
+                        }
+                    }
+                }
+            )
+            1 -> ActivityTab(
+                transactions = transactions,
+                modifier = Modifier.padding(padding),
+                onRetry = { tx ->
+                    scope.launch {
+                        val dao = app.database.transactionDao()
+                        val fresh = dao.getById(tx.id) ?: return@launch
+                        var target = fresh.targetNumber
+                            ?.let { PhoneNormalizer.normalize(it) }
+                            ?.takeIf { it.length >= 6 }
+                        var customerId = fresh.customerId
+                        var customerName = fresh.customerName
+
+                        // Re-resolve target from the customer record so UNMATCHED or missing-target rows
+                        // can be retried after adding/fixing the customer.
+                        if (target == null) {
+                            val customer = customerId?.let { cid ->
+                                app.database.customerDao().getById(cid)
+                            } ?: app.database.customerDao().findByMycashNumber(fresh.receivingNumber).firstOrNull()
+                                ?: app.database.customerDao().findBySahalNumber(fresh.receivingNumber).firstOrNull()
+                            if (customer != null) {
+                                customerId = customer.id
+                                customerName = customer.name
+                                val candidate = if (fresh.channel == "SAHAL") customer.sahalNumber else customer.mycashNumber
+                                target = PhoneNormalizer.normalize(candidate).takeIf { it.length >= 6 }
+                            }
+                        }
+
+                        if (target.isNullOrBlank()) {
+                            val channelLabel = if (fresh.channel == "SAHAL") "Sahal" else "MyCash"
+                            snackbarHostState.showSnackbar(
+                                "Cannot retry: no valid $channelLabel target number. Add/fix the customer number first."
+                            )
+                            return@launch
+                        }
+
+                        // Atomic claim in Room: only one tap can move FAILED/UNMATCHED/PAUSED to QUEUED.
+                        val claimed = dao.requeueForRetry(
+                            id = fresh.id,
+                            customerId = customerId,
+                            customerName = customerName,
+                            targetNumber = target,
+                            note = "Retry requested by user"
+                        )
+                        if (claimed > 0) {
+                            app.queue.enqueue(fresh.id)
+                            snackbarHostState.showSnackbar(
+                                "Re-queued $${"%.2f".format(fresh.amount)} to $target"
+                            )
+                        } else {
+                            snackbarHostState.showSnackbar(
+                                "Not retried: this transfer is already queued, sending, or completed."
+                            )
+                        }
+                    }
+                },
+                onDismissTx = { tx ->
+                    scope.launch {
+                        // Atomic SQL transition only from actionable statuses: can never dismiss QUEUED/SENDING/SENT.
+                        val dismissed = app.database.transactionDao().dismissForReview(
+                            id = tx.id,
+                            note = "Dismissed by user — kept in history, will not be sent"
+                        )
+                        snackbarHostState.showSnackbar(
+                            if (dismissed > 0) {
+                                "Dismissed $${"%.2f".format(tx.amount)} — it will not be sent"
+                            } else {
+                                "Not dismissed: this transfer is already queued, sending, or completed."
+                            }
+                        )
+                    }
+                }
+            )
+            2 -> SettingsTab(
+                app = app,
+                modifier = Modifier.padding(padding),
+                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+            )
+        }
+    }
+
+    if (showAddCustomer) {
+        CustomerDialog(
+            title = "Add customer",
+            initial = null,
+            onDismiss = { showAddCustomer = false },
+            onSave = { name, mycash, sahal, payMode ->
+                scope.launch {
+                    app.database.customerDao().insert(
+                        CustomerEntity(
+                            name = name.trim(),
+                            mycashNumber = PhoneNormalizer.normalize(mycash),
+                            sahalNumber = PhoneNormalizer.normalize(sahal),
+                            payMode = payMode
+                        )
+                    )
+                    showAddCustomer = false
+                }
+            }
+        )
+    }
+
+    editingCustomer?.let { existing ->
+        CustomerDialog(
+            title = "Edit customer",
+            initial = existing,
+            onDismiss = { editingCustomer = null },
+            onSave = { name, mycash, sahal, payMode ->
+                scope.launch {
+                    app.database.customerDao().update(
+                        existing.copy(
+                            name = name.trim(),
+                            mycashNumber = PhoneNormalizer.normalize(mycash),
+                            sahalNumber = PhoneNormalizer.normalize(sahal),
+                            payMode = payMode
+                        )
+                    )
+                    editingCustomer = null
+                    snackbarHostState.showSnackbar("Updated ${name.trim()}")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CustomersTab(
+    customers: List<CustomerEntity>,
+    modifier: Modifier,
+    onToggle: (CustomerEntity) -> Unit,
+    onDelete: (CustomerEntity) -> Unit,
+    onEdit: (CustomerEntity) -> Unit,
+    onManualSend: (CustomerEntity, Double, String) -> Unit
+) {
+    var search by remember { mutableStateOf("") }
+    var sendTarget by remember { mutableStateOf<CustomerEntity?>(null) }
+    var sendAmount by remember { mutableStateOf("") }
+    var sendChannel by remember { mutableStateOf("MYCASH") }
+    var deleteTarget by remember { mutableStateOf<CustomerEntity?>(null) }
+
+    val filtered = remember(customers, search) {
+        val q = search.trim().lowercase()
+        if (q.isEmpty()) customers else customers.filter {
+            it.name.lowercase().contains(q) ||
+                it.mycashNumber.contains(q) ||
+                it.sahalNumber.contains(q)
+        }
+    }
+
+    val pastelPalette = listOf(
+        MyCashColors.BlueMid to MyCashColors.BlueSoft,
+        Color(0xFFD97706) to MyCashColors.AmberSoft,
+        MyCashColors.Red to MyCashColors.RedSoft,
+        MyCashColors.Green to MyCashColors.GreenSoft
+    )
+
+    Column(modifier = modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            placeholder = { Text("Search name or number") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        )
+        if (filtered.isEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                PastelIconBox(
+                    icon = Icons.Outlined.People,
+                    tint = MyCashColors.BlueMid,
+                    background = MyCashColors.BlueSoft,
+                    size = 64.dp,
+                    iconSize = 30.dp
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    if (customers.isEmpty()) "No customers yet" else "No matching customers",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MyCashColors.TextPrimary
+                )
+                if (customers.isEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Tap + to add a customer's MyCash and Sahal numbers.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MyCashColors.TextSecondary
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                itemsIndexed(filtered, key = { _, c -> c.id }) { index, customer ->
+                    val (tint, bg) = pastelPalette[index % pastelPalette.size]
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+                        border = BorderStroke(1.dp, MyCashColors.Border),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                PastelIconBox(
+                                    icon = Icons.Outlined.Person,
+                                    tint = tint,
+                                    background = bg
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        customer.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MyCashColors.TextPrimary
+                                    )
+                                    Text(
+                                        if (PhoneNormalizer.isMerchantNumber(customer.mycashNumber)) "MyCash: ${customer.mycashNumber} (*926*)"
+                                        else "MyCash: ${customer.mycashNumber} (*928*)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (PhoneNormalizer.isMerchantNumber(customer.mycashNumber)) Color(0xFFD97706) else MyCashColors.BlueMid,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        if (PhoneNormalizer.isGolisMerchantNumber(customer.sahalNumber)) "Sahal: ${customer.sahalNumber} (*884*)"
+                                        else "Sahal: ${customer.sahalNumber} (*883*)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF047857),
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        "Send via: ${when (customer.payMode) { "MYCASH" -> "MyCash only"; "SAHAL" -> "Sahal only"; else -> "Both" }}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MyCashColors.TextMuted
+                                    )
+                                }
+                                Switch(
+                                    checked = customer.isEnabled,
+                                    onCheckedChange = { onToggle(customer) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = MyCashColors.Green
+                                    )
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = {
+                                        sendAmount = ""
+                                        sendChannel = "MYCASH"
+                                        sendTarget = customer
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.Red)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Outlined.Send,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.size(6.dp))
+                                    Text("Send", style = MaterialTheme.typography.labelLarge)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { onEdit(customer) }) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "Edit",
+                                            tint = MyCashColors.BlueMid
+                                        )
+                                    }
+                                    IconButton(onClick = { deleteTarget = customer }) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Delete",
+                                            tint = MyCashColors.TextMuted
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    sendTarget?.let { customer ->
+        val parsed = sendAmount.trim().toDoubleOrNull()
+        val channel = if (sendChannel == "SAHAL") "SAHAL" else "MYCASH"
+        val targetLabel = if (channel == "SAHAL") "Target Sahal: ${customer.sahalNumber}" else "Target MyCash: ${customer.mycashNumber}"
+        AlertDialog(
+            onDismissRequest = { sendTarget = null },
+            containerColor = MyCashColors.Surface,
+            title = { Text("Send to ${customer.name}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = channel == "MYCASH",
+                            onClick = { sendChannel = "MYCASH" },
+                            label = { Text("MyCash") },
+                            shape = RoundedCornerShape(50),
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MyCashColors.Red, selectedLabelColor = Color.White)
+                        )
+                        FilterChip(
+                            selected = channel == "SAHAL",
+                            onClick = { sendChannel = "SAHAL" },
+                            label = { Text("Sahal") },
+                            shape = RoundedCornerShape(50),
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MyCashColors.Red, selectedLabelColor = Color.White)
+                        )
+                    }
+                    Text(targetLabel, style = MaterialTheme.typography.bodySmall, color = MyCashColors.TextSecondary)
+                    OutlinedTextField(
+                        value = sendAmount,
+                        onValueChange = { sendAmount = it },
+                        label = { Text("Amount (USD)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (parsed != null && parsed > 0.0 && parsed.isFinite()) {
+                            onManualSend(customer, parsed, channel)
+                            sendTarget = null
+                        }
+                    },
+                    enabled = parsed != null && parsed > 0.0 && parsed.isFinite(),
+                    shape = RoundedCornerShape(10.dp)
+                ) { Text("Queue send") }
+            },
+            dismissButton = {
+                TextButton(onClick = { sendTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    deleteTarget?.let { customer ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = MyCashColors.Surface,
+            title = { Text("Delete ${customer.name}?", fontWeight = FontWeight.Bold) },
+            text = { Text("This removes the customer and their mapped numbers from this device.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDelete(customer)
+                        deleteTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.Red),
+                    shape = RoundedCornerShape(10.dp)
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+private fun isRetryableStatus(status: String): Boolean =
+    status == "FAILED" || status == "UNMATCHED" || status == "PAUSED" || status == "UNCONFIRMED"
+
+private fun isDismissibleStatus(status: String): Boolean = isRetryableStatus(status)
+
+@Composable
+private fun ActivityTab(
+    transactions: List<TransactionEntity>,
+    modifier: Modifier,
+    onRetry: (TransactionEntity) -> Unit,
+    onDismissTx: (TransactionEntity) -> Unit
+) {
+    var retryCandidateId by remember { mutableStateOf<Long?>(null) }
+    var detailTxId by remember { mutableStateOf<Long?>(null) }
+    // Look up by id from live Flow data so status/note changes immediately in open dialogs.
+    val retryCandidate = retryCandidateId?.let { id -> transactions.firstOrNull { it.id == id } }
+    val detailTx = detailTxId?.let { id -> transactions.firstOrNull { it.id == id } }
+    var search by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf<String?>(null) }
+
+    val startOfToday = remember {
+        Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+    val todayTx = remember(transactions, startOfToday) {
+        transactions.filter { it.timestamp >= startOfToday }
+    }
+    val todayMyCashTx = todayTx.filter { it.channel != "SAHAL" }
+    val todaySahalTx = todayTx.filter { it.channel == "SAHAL" }
+
+    val filtered = remember(transactions, search, statusFilter) {
+        val q = search.trim().lowercase()
+        transactions.filter { tx ->
+            (statusFilter == null || tx.status == statusFilter) &&
+                (q.isEmpty() ||
+                    (tx.customerName?.lowercase()?.contains(q) == true) ||
+                    tx.receivingNumber.contains(q) ||
+                    (tx.targetNumber?.contains(q) == true))
+        }
+    }
+    Column(modifier = modifier.fillMaxSize()) {
+        // Compact side-by-side channel summaries for today
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ChannelTotalsCard(
+                label = "MyCash Today",
+                total = todayMyCashTx.filter { it.status == "SENT" }.sumOf { it.amount },
+                sentCount = todayMyCashTx.count { it.status == "SENT" },
+                pendingCount = todayMyCashTx.count {
+                    it.status == "QUEUED" || it.status == "SENDING" || it.status == "UNCONFIRMED"
+                },
+                failedCount = todayMyCashTx.count { it.status == "FAILED" },
+                background = MyCashColors.HeroCardGradient,
+                modifier = Modifier.weight(1f)
+            )
+            ChannelTotalsCard(
+                label = "Sahal Today",
+                total = todaySahalTx.filter { it.status == "SENT" }.sumOf { it.amount },
+                sentCount = todaySahalTx.count { it.status == "SENT" },
+                pendingCount = todaySahalTx.count {
+                    it.status == "QUEUED" || it.status == "SENDING" || it.status == "UNCONFIRMED"
+                },
+                failedCount = todaySahalTx.count { it.status == "FAILED" },
+                background = MyCashColors.SahalCardGradient,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            placeholder = { Text("Search name or number") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val statuses = listOf(
+                null to "All",
+                "SENT" to "Sent",
+                "UNCONFIRMED" to "Unconfirmed",
+                "QUEUED" to "Queued",
+                "SENDING" to "Sending",
+                "FAILED" to "Failed",
+                "UNMATCHED" to "Unmatched",
+                "PAUSED" to "Paused",
+                "DISMISSED" to "Dismissed"
+            )
+            items(statuses) { (value, label) ->
+                FilterChip(
+                    selected = statusFilter == value,
+                    onClick = { statusFilter = value },
+                    label = { Text(label) },
+                    shape = RoundedCornerShape(50),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MyCashColors.Red,
+                        selectedLabelColor = Color.White
+                    )
+                )
+            }
+        }
+        if (filtered.isEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    if (transactions.isEmpty()) "No transactions yet" else "No matching transactions",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MyCashColors.TextPrimary
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(filtered, key = { it.id }) { tx ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { detailTxId = tx.id },
+                        colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+                        border = BorderStroke(1.dp, MyCashColors.Border),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        tx.customerName ?: tx.receivingNumber,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MyCashColors.TextPrimary
+                                    )
+                                    StatusBadge(tx.status)
+                                }
+                                Text(
+                                    "$${"%.2f".format(tx.amount)} · ${tx.provider} → ${if (tx.channel == "SAHAL") "Sahal" else "MyCash"}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (tx.channel == "SAHAL") Color(0xFF047857) else MyCashColors.BlueMid
+                                )
+                                tx.note?.let {
+                                    Text(
+                                        it,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MyCashColors.TextSecondary
+                                    )
+                                }
+                                Text(
+                                    DateFormat.getDateTimeInstance().format(Date(tx.timestamp)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MyCashColors.TextMuted
+                                )
+                            }
+                            if (isRetryableStatus(tx.status)) {
+                                Column(horizontalAlignment = Alignment.End) {
+                                    TextButton(
+                                        onClick = { retryCandidateId = tx.id },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.size(4.dp))
+                                        Text("Retry", color = MyCashColors.Red, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    TextButton(
+                                        onClick = { onDismissTx(tx) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("Dismiss", color = MyCashColors.TextSecondary, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    retryCandidate?.let { tx ->
+        AlertDialog(
+            onDismissRequest = { retryCandidateId = null },
+            containerColor = MyCashColors.Surface,
+            title = { Text("Retry transfer?", fontWeight = FontWeight.Bold) },
+            text = {
+                val wallet = if (tx.channel == "SAHAL") "Sahal" else "MyCash"
+                Text(
+                    "Check your $wallet balance first. Sending $${"%.2f".format(tx.amount)} to ${tx.targetNumber ?: "the customer"} could transfer twice if the earlier attempt went through."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRetry(tx)
+                        retryCandidateId = null
+                    },
+                    shape = RoundedCornerShape(10.dp)
+                ) { Text("Retry anyway") }
+            },
+            dismissButton = {
+                TextButton(onClick = { retryCandidateId = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    detailTx?.let { tx ->
+        TransactionDetailDialog(
+            tx = tx,
+            onDismiss = { detailTxId = null },
+            onRetry = {
+                detailTxId = null
+                retryCandidateId = tx.id
+            },
+            onDismissReview = {
+                onDismissTx(tx)
+                detailTxId = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsTab(
+    app: MyCashApp,
+    modifier: Modifier,
+    onMessage: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val autoSend by app.settings.autoSendEnabled.collectAsState()
+    val hasPin by app.settings.hasPin.collectAsState()
+    val hasSahalPin by app.settings.hasSahalPin.collectAsState()
+    val customers by app.database.customerDao().observeAll().collectAsState(initial = emptyList())
+
+    var pinExpanded by remember { mutableStateOf(false) }
+    var pinText by remember { mutableStateOf("") }
+
+    var sahalPinExpanded by remember { mutableStateOf(false) }
+    var sahalPinText by remember { mutableStateOf("") }
+
+    var appLockExpanded by remember { mutableStateOf(false) }
+    var appLockEnabled by remember { mutableStateOf(app.settings.isAppLockEnabled()) }
+    var biometricEnabled by remember { mutableStateOf(app.settings.isBiometricEnabled()) }
+
+    var sendersExpanded by remember { mutableStateOf(false) }
+    var sahalSender by remember { mutableStateOf(app.settings.getSahalSender()) }
+    var evcSender by remember { mutableStateOf(app.settings.getEvcPlusSender()) }
+    var zaadSender by remember { mutableStateOf(app.settings.getZaadSender()) }
+    var mycashSender by remember { mutableStateOf(app.settings.getMyCashSender()) }
+
+    var notifExpanded by remember { mutableStateOf(false) }
+    var notifySent by remember { mutableStateOf(app.settings.isNotifyCustomerSent()) }
+    var notifyUnknown by remember { mutableStateOf(app.settings.isNotifyUnknownPayment()) }
+    var notifyFailed by remember { mutableStateOf(app.settings.isNotifyFailed()) }
+    var notifyLowBalance by remember { mutableStateOf(app.settings.isNotifyLowBalance()) }
+    var lowBalanceText by remember { mutableStateOf(app.settings.getLowBalanceThreshold().toString()) }
+
+    var simExpanded by remember { mutableStateOf(false) }
+    var selectedSim by remember { mutableIntStateOf(app.settings.getSelectedSimSlot()) }
+    var selectedGolisSim by remember { mutableIntStateOf(app.settings.getGolisSimSlot()) }
+
+    var backupExpanded by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val json = LocalBackup.exportCustomers(customers)
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+                customers.size
+            }.onSuccess { count ->
+                onMessage("Exported $count customers")
+            }.onFailure {
+                onMessage("Export failed: ${it.message}")
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val json = context.contentResolver.openInputStream(uri)?.use { inp ->
+                    inp.bufferedReader(Charsets.UTF_8).readText()
+                } ?: error("Could not read file")
+                val imported = LocalBackup.importCustomers(json)
+                // Atomic: read existing + insert non-duplicates in one transaction so a mid-way failure
+                // never leaves partial/duplicate customer rows that would turn SMS into UNMATCHED.
+                app.database.withTransaction {
+                    val plan = LocalBackup.planCustomerImport(
+                        existing = app.database.customerDao().getAll(),
+                        imported = imported
+                    )
+                    plan.toInsert.forEach { app.database.customerDao().insert(it) }
+                    plan
+                }
+            }.onSuccess { plan ->
+                val skippedNote = if (plan.skippedCount > 0) {
+                    val plural = if (plan.skippedCount == 1) "" else "s"
+                    " (${plan.skippedCount} duplicate$plural skipped)"
+                } else {
+                    ""
+                }
+                onMessage("Imported ${plan.toInsert.size} customers$skippedNote")
+            }.onFailure {
+                onMessage("Import failed: ${it.message}")
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Auto-send toggle
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PastelIconBox(
+                    icon = Icons.Outlined.AccountBalanceWallet,
+                    tint = MyCashColors.Green,
+                    background = MyCashColors.GreenSoft
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Auto-send MyCash",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MyCashColors.TextPrimary
+                    )
+                    Text(
+                        "Auto-dial *928* (MyCash) or *883* / *884* (Sahal) for matching payments.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MyCashColors.TextSecondary
+                    )
+                }
+                Switch(
+                    checked = autoSend,
+                    onCheckedChange = { app.settings.setAutoSendEnabled(it) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = MyCashColors.Green
+                    )
+                )
+            }
+        }
+
+        // Collapsible MyCash PIN
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { pinExpanded = !pinExpanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PastelIconBox(
+                        icon = Icons.Outlined.Lock,
+                        tint = MyCashColors.Red,
+                        background = MyCashColors.RedSoft
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (hasPin) "MyCash PIN (saved)" else "MyCash PIN (not set)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MyCashColors.TextPrimary
+                        )
+                        Text(
+                            "Used for *928* auto-PIN and App lock",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MyCashColors.TextSecondary
+                        )
+                    }
+                    Icon(
+                        imageVector = if (pinExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (pinExpanded) "Collapse" else "Expand",
+                        tint = MyCashColors.TextSecondary
+                    )
+                }
+                AnimatedVisibility(visible = pinExpanded) {
+                    Column(
+                        modifier = Modifier.padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = pinText,
+                            onValueChange = { pinText = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("New PIN") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                app.settings.setPin(pinText)
+                                pinText = ""
+                                onMessage("MyCash PIN saved")
+                            },
+                            enabled = pinText.isNotEmpty(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("Save PIN", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Collapsible Sahal PIN
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { sahalPinExpanded = !sahalPinExpanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PastelIconBox(
+                        icon = Icons.Outlined.Lock,
+                        tint = MyCashColors.Green,
+                        background = MyCashColors.GreenSoft
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (hasSahalPin) "Sahal PIN (saved)" else "Sahal PIN (not set)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MyCashColors.TextPrimary
+                        )
+                        Text(
+                            "Required for *883* / *884* Sahal sends (never falls back to MyCash PIN)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MyCashColors.TextSecondary
+                        )
+                    }
+                    Icon(
+                        imageVector = if (sahalPinExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (sahalPinExpanded) "Collapse" else "Expand",
+                        tint = MyCashColors.TextSecondary
+                    )
+                }
+                AnimatedVisibility(visible = sahalPinExpanded) {
+                    Column(
+                        modifier = Modifier.padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = sahalPinText,
+                            onValueChange = { sahalPinText = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("New Sahal PIN") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                app.settings.setSahalPin(sahalPinText)
+                                sahalPinText = ""
+                                onMessage("Sahal PIN saved")
+                            },
+                            enabled = sahalPinText.isNotEmpty(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("Save Sahal PIN", fontWeight = FontWeight.SemiBold)
+                        }
+                        if (hasSahalPin) {
+                            OutlinedButton(
+                                onClick = {
+                                    app.settings.setSahalPin("")
+                                    sahalPinText = ""
+                                    onMessage("Sahal PIN cleared — Sahal sends will fail until a Sahal PIN is saved")
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().height(44.dp)
+                            ) {
+                                Text("Clear Sahal PIN", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Collapsible App lock (PIN + Biometric)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { appLockExpanded = !appLockExpanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PastelIconBox(
+                        icon = Icons.Outlined.Security,
+                        tint = MyCashColors.BlueMid,
+                        background = MyCashColors.BlueSoft
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "App lock",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MyCashColors.TextPrimary
+                        )
+                        Text(
+                            if (appLockEnabled) "Enabled" else "Off",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MyCashColors.TextSecondary
+                        )
+                    }
+                    Icon(
+                        imageVector = if (appLockExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (appLockExpanded) "Collapse" else "Expand",
+                        tint = MyCashColors.TextSecondary
+                    )
+                }
+                AnimatedVisibility(visible = appLockExpanded) {
+                    Column(
+                        modifier = Modifier.padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "Require PIN to open app",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MyCashColors.TextPrimary
+                            )
+                            Switch(
+                                checked = appLockEnabled,
+                                onCheckedChange = {
+                                    appLockEnabled = it
+                                    app.settings.setAppLockEnabled(it)
+                                    onMessage(if (it) "App lock enabled" else "App lock disabled")
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = MyCashColors.Red
+                                )
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Biometric unlock",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MyCashColors.TextPrimary
+                                )
+                                Text(
+                                    "Allow fingerprint/face on the lock screen",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MyCashColors.TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = biometricEnabled,
+                                enabled = appLockEnabled,
+                                onCheckedChange = {
+                                    biometricEnabled = it
+                                    app.settings.setBiometricEnabled(it)
+                                    onMessage(if (it) "Biometric unlock enabled" else "Biometric unlock disabled")
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = MyCashColors.Red
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Collapsible SMS senders (3 fields: SAHAL=898, EVCPLUS=192, ZAAD=empty)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { sendersExpanded = !sendersExpanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PastelIconBox(
+                        icon = Icons.Outlined.Sms,
+                        tint = MyCashColors.BlueMid,
+                        background = MyCashColors.BlueSoft
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "SMS senders",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MyCashColors.TextPrimary
+                        )
+                        Text(
+                            "SAHAL, EVCPLUS, ZAAD, MYCASH",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MyCashColors.TextSecondary
+                        )
+                    }
+                    Icon(
+                        imageVector = if (sendersExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (sendersExpanded) "Collapse" else "Expand",
+                        tint = MyCashColors.TextSecondary
+                    )
+                }
+                AnimatedVisibility(visible = sendersExpanded) {
+                    Column(
+                        modifier = Modifier.padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = sahalSender,
+                            onValueChange = { sahalSender = it },
+                            label = { Text("SAHAL sender") },
+                            placeholder = { Text("898") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = evcSender,
+                            onValueChange = { evcSender = it },
+                            label = { Text("EVCPLUS sender") },
+                            placeholder = { Text("192") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = zaadSender,
+                            onValueChange = { zaadSender = it },
+                            label = { Text("ZAAD sender") },
+                            placeholder = { Text("Leave empty or enter sender") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = mycashSender,
+                            onValueChange = { mycashSender = it },
+                            label = { Text("MyCash sender (Amtel card received)") },
+                            placeholder = { Text("MYCASH") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                app.settings.setProviderSenders(sahalSender, evcSender, zaadSender, mycashSender)
+                                onMessage("SMS senders saved")
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Save senders")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Collapsible Notifications
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { notifExpanded = !notifExpanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PastelIconBox(
+                        icon = Icons.Outlined.NotificationsActive,
+                        tint = Color(0xFFD97706),
+                        background = MyCashColors.AmberSoft
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Notifications",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MyCashColors.TextPrimary
+                        )
+                        Text(
+                            "Choose which alerts to show",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MyCashColors.TextSecondary
+                        )
+                    }
+                    Icon(
+                        imageVector = if (notifExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (notifExpanded) "Collapse" else "Expand",
+                        tint = MyCashColors.TextSecondary
+                    )
+                }
+                AnimatedVisibility(visible = notifExpanded) {
+                    Column(
+                        modifier = Modifier.padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        NotificationToggleRow("Customer sent", notifySent) {
+                            notifySent = it
+                            app.settings.setNotifyCustomerSent(it)
+                        }
+                        NotificationToggleRow("Unknown payment", notifyUnknown) {
+                            notifyUnknown = it
+                            app.settings.setNotifyUnknownPayment(it)
+                        }
+                        NotificationToggleRow("Failed transfer", notifyFailed) {
+                            notifyFailed = it
+                            app.settings.setNotifyFailed(it)
+                        }
+                        NotificationToggleRow("Low balance alert", notifyLowBalance) {
+                            notifyLowBalance = it
+                            app.settings.setNotifyLowBalance(it)
+                        }
+                        OutlinedTextField(
+                            value = lowBalanceText,
+                            onValueChange = { lowBalanceText = it },
+                            label = { Text("Low balance threshold (USD)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                lowBalanceText.trim().toDoubleOrNull()?.let {
+                                    app.settings.setLowBalanceThreshold(it)
+                                    onMessage("Alert threshold saved ($$it)")
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Save alert threshold")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Collapsible SIM selection (Amtel for MyCash, Golis for Sahal)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { simExpanded = !simExpanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PastelIconBox(
+                        icon = Icons.Outlined.SimCard,
+                        tint = MyCashColors.BlueMid,
+                        background = MyCashColors.BlueSoft
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "SIM cards",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MyCashColors.TextPrimary
+                        )
+                        Text(
+                            "Amtel: ${if (selectedSim == 0) "SIM 1" else if (selectedSim == 1) "SIM 2" else "Default"} • Golis: ${if (selectedGolisSim == 0) "SIM 1" else if (selectedGolisSim == 1) "SIM 2" else "Default"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MyCashColors.TextSecondary
+                        )
+                    }
+                    Icon(
+                        imageVector = if (simExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (simExpanded) "Collapse" else "Expand",
+                        tint = MyCashColors.TextSecondary
+                    )
+                }
+                AnimatedVisibility(visible = simExpanded) {
+                    Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Amtel SIM (*928* / *926* MyCash)", style = MaterialTheme.typography.bodySmall, color = MyCashColors.TextSecondary)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(-1 to "Default", 0 to "SIM 1", 1 to "SIM 2").forEach { (slot, label) ->
+                                FilterChip(
+                                    selected = selectedSim == slot,
+                                    onClick = { selectedSim = slot; app.settings.setSelectedSimSlot(slot); onMessage("Amtel SIM set to $label") },
+                                    label = { Text(label) },
+                                    shape = RoundedCornerShape(50),
+                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MyCashColors.Red, selectedLabelColor = Color.White)
+                                )
+                            }
+                        }
+                        Text("Golis SIM (*883* / *884* Sahal)", style = MaterialTheme.typography.bodySmall, color = MyCashColors.TextSecondary)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(-1 to "Default", 0 to "SIM 1", 1 to "SIM 2").forEach { (slot, label) ->
+                                FilterChip(
+                                    selected = selectedGolisSim == slot,
+                                    onClick = { selectedGolisSim = slot; app.settings.setGolisSimSlot(slot); onMessage("Golis SIM set to $label") },
+                                    label = { Text(label) },
+                                    shape = RoundedCornerShape(50),
+                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MyCashColors.Red, selectedLabelColor = Color.White)
+                                )
+                            }
+                        }
+                        Text(
+                            "Sends always dial on the selected SIM (Default = system voice SIM) and fail safely instead of switching SIMs if unavailable.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MyCashColors.TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Collapsible Backup & Restore
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { backupExpanded = !backupExpanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PastelIconBox(
+                        icon = Icons.Outlined.Backup,
+                        tint = MyCashColors.Green,
+                        background = MyCashColors.GreenSoft
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Backup & restore",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MyCashColors.TextPrimary
+                        )
+                        Text(
+                            "Offline JSON export / import (${customers.size} customers)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MyCashColors.TextSecondary
+                        )
+                    }
+                    Icon(
+                        imageVector = if (backupExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (backupExpanded) "Collapse" else "Expand",
+                        tint = MyCashColors.TextSecondary
+                    )
+                }
+                AnimatedVisibility(visible = backupExpanded) {
+                    Column(
+                        modifier = Modifier.padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { exportLauncher.launch("mycash-customers-backup.json") },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Export customers (JSON)", fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(
+                            onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Import backup (JSON)")
+                        }
+                    }
+                }
+            }
+        }
+
+        OutlinedButton(
+            onClick = { PermissionHelpers.openAccessibilitySettings(context) },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Open Accessibility settings")
+        }
+        OutlinedButton(
+            onClick = { app.settings.setOnboardingDone(false) },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Re-run onboarding & permissions")
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun ChannelTotalsCard(
+    label: String,
+    total: Double,
+    sentCount: Int,
+    pendingCount: Int,
+    failedCount: Int,
+    background: Brush,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(background)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White.copy(alpha = 0.9f),
+            maxLines = 1
+        )
+        Text(
+            "$${"%.2f".format(total)}",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 1
+        )
+        Text(
+            "$sentCount ${if (sentCount == 1) "time" else "times"}",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.9f)
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "Pending $pendingCount",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (pendingCount > 0) Color(0xFFFDE68A) else Color.White.copy(alpha = 0.75f)
+            )
+            Text(
+                "Failed $failedCount",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (failedCount > 0) Color(0xFFFECACA) else Color.White.copy(alpha = 0.75f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PayModeOption(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { if (it) onCheckedChange(true) },
+            modifier = Modifier.size(34.dp),
+            colors = CheckboxDefaults.colors(
+                checkedColor = MyCashColors.Red,
+                checkmarkColor = Color.White
+            )
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MyCashColors.TextPrimary,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun TransactionDetailDialog(
+    tx: TransactionEntity,
+    onDismiss: () -> Unit,
+    onRetry: () -> Unit,
+    onDismissReview: () -> Unit
+) {
+    val maxDialogHeight = (LocalConfiguration.current.screenHeightDp - 48).dp.coerceAtLeast(320.dp)
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxDialogHeight)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            if (tx.channel == "SAHAL") MyCashColors.SahalCardGradient
+                            else MyCashColors.HeroCardGradient
+                        )
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                tx.customerName ?: tx.receivingNumber,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                            Text(
+                                "$${"%.2f".format(tx.amount)} · ${if (tx.channel == "SAHAL") "Sahal" else "MyCash"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                        }
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    DetailRow("Status", tx.status)
+                    DetailRow("Received from", "${tx.provider} · ${tx.receivingNumber}")
+                    DetailRow("Sending to", tx.targetNumber ?: "—")
+                    tx.targetNumber?.takeIf { it.isNotBlank() }?.let { target ->
+                        DetailRow(
+                            "USSD",
+                            UssdQueue.buildUssdCode(tx.channel, target, tx.amount)
+                        )
+                    }
+                    DetailRow("Date", DateFormat.getDateTimeInstance().format(Date(tx.timestamp)))
+                    tx.note?.takeIf { it.isNotBlank() }?.let { DetailRow("Note", it) }
+
+                    if (isRetryableStatus(tx.status)) {
+                        OutlinedButton(
+                            onClick = onRetry,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.size(4.dp))
+                            Text("Retry", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (isDismissibleStatus(tx.status)) {
+                        OutlinedButton(
+                            onClick = onDismissReview,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MyCashColors.Border)
+                        ) {
+                            Text(
+                                "Dismiss (do not send)",
+                                fontWeight = FontWeight.SemiBold,
+                                color = MyCashColors.TextSecondary
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.Red),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Text("Close", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MyCashColors.TextSecondary
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MyCashColors.TextPrimary
+        )
+    }
+}
+
+@Composable
+private fun NotificationToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MyCashColors.TextPrimary
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = MyCashColors.Green
+            )
+        )
+    }
+}
+
+@Composable
+private fun CustomerDialog(
+    title: String,
+    initial: CustomerEntity?,
+    onDismiss: () -> Unit,
+    onSave: (name: String, mycash: String, sahal: String, payMode: String) -> Unit
+) {
+    var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
+    var mycash by remember(initial) { mutableStateOf(initial?.mycashNumber.orEmpty()) }
+    var sahal by remember(initial) { mutableStateOf(initial?.sahalNumber.orEmpty()) }
+    var payMode by remember(initial) { mutableStateOf(initial?.payMode ?: "BOTH") }
+
+    val normalizedMyCash = PhoneNormalizer.normalize(mycash)
+    val normalizedSahal = PhoneNormalizer.normalize(sahal)
+    val isMyCashValid = normalizedMyCash.length in 6..15
+    val isSahalValid = normalizedSahal.length in 6..15
+    val canSave = name.isNotBlank() && isMyCashValid && isSahalValid
+
+    val maxDialogHeight = (LocalConfiguration.current.screenHeightDp - 48).dp.coerceAtLeast(320.dp)
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxDialogHeight)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                // MyCash gradient header matching sample colors
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MyCashColors.HeaderGradient)
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    // Section 1: identity
+                    CustomerFormField(
+                        label = "Customer Name",
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = "Enter name"
+                    )
+
+                    // Section 2: which wallet channel(s) we SEND OUT to the customer on (payMode)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Send to customer via:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MyCashColors.TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PayModeOption(
+                                label = "MyCash only",
+                                checked = payMode == "MYCASH",
+                                onCheckedChange = { payMode = "MYCASH" },
+                                modifier = Modifier.weight(1f)
+                            )
+                            PayModeOption(
+                                label = "Sahal only",
+                                checked = payMode == "SAHAL",
+                                onCheckedChange = { payMode = "SAHAL" },
+                                modifier = Modifier.weight(1f)
+                            )
+                            PayModeOption(
+                                label = "Both",
+                                checked = payMode == "BOTH",
+                                onCheckedChange = { payMode = "BOTH" },
+                                modifier = Modifier.weight(0.7f)
+                            )
+                        }
+                        Text(
+                            when (payMode) {
+                                "MYCASH" -> "Sends MyCash to their MyCash number when they pay from Sahal/EVC/Zaad. Their MyCash payments are held as Paused."
+                                "SAHAL" -> "Sends Sahal to their Sahal number when they pay from MyCash. Their Sahal payments are held as Paused."
+                                else -> "Auto-swaps networks: MyCash payment sends Sahal back; Sahal/EVC/Zaad payment sends MyCash back."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MyCashColors.TextSecondary
+                        )
+                    }
+
+                    // Section 3: the customer's two wallet numbers (used to receive and to send back)
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        CustomerFormField(
+                            label = "MyCash Number (Amtel)",
+                            value = mycash,
+                            onValueChange = { mycash = it },
+                            placeholder = "Amtel or 6-digit merchant",
+                            keyboardType = KeyboardType.Phone,
+                            badge = if (PhoneNormalizer.isMerchantNumber(mycash)) "Merchant (*926*)" else null
+                        )
+                        CustomerFormField(
+                            label = "Sahal Number (Golis)",
+                            value = sahal,
+                            onValueChange = { sahal = it },
+                            placeholder = "Golis number or 6-digit merchant",
+                            keyboardType = KeyboardType.Phone,
+                            badge = if (PhoneNormalizer.isGolisMerchantNumber(sahal)) "Merchant (*884*)" else null
+                        )
+                        if ((mycash.isNotBlank() && !isMyCashValid) || (sahal.isNotBlank() && !isSahalValid)) {
+                            Text(
+                                "Numbers must be 6–15 digits (letters or short fragments are not allowed).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MyCashColors.Red
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = { onSave(name, mycash, sahal, payMode) },
+                        enabled = canSave,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.Red),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Text("Save Customer", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomerFormField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    badge: String? = null
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MyCashColors.TextSecondary,
+                maxLines = 1
+            )
+            if (badge != null) {
+                Text(
+                    badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFB45309),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MyCashColors.AmberSoft)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+        }
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = { Text(placeholder, maxLines = 1) },
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+        )
+    }
+}
+
+@Composable
+private fun AppLockScreen(
+    expectedPin: String,
+    biometricEnabled: Boolean,
+    onUnlocked: () -> Unit
+) {
+    val context = LocalContext.current
+    val mainExecutor = ContextCompat.getMainExecutor(context)
+    var pin by remember { mutableStateOf("") }
+    var showPin by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var cancellationSignal by remember { mutableStateOf<CancellationSignal?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            cancellationSignal?.cancel()
+            cancellationSignal = null
+        }
+    }
+
+    fun biometricUnavailableReason(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return "Biometric unlock needs Android 9 or newer"
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val bm = context.getSystemService(Context.BIOMETRIC_SERVICE) as? BiometricManager
+            return when (bm?.canAuthenticate()) {
+                BiometricManager.BIOMETRIC_SUCCESS -> null
+                BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> "No biometric hardware on this phone"
+                BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> "Biometrics are unavailable right now"
+                BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> "Add a fingerprint or face in Android Settings first"
+                else -> "Biometrics are not available"
+            }
+        }
+        val fm = runCatching {
+            context.getSystemService(Context.FINGERPRINT_SERVICE) as? FingerprintManager
+        }.getOrNull()
+        return when {
+            fm == null || !fm.isHardwareDetected -> "No fingerprint hardware on this phone"
+            !fm.hasEnrolledFingerprints() -> "Add a fingerprint in Android Settings first"
+            else -> null
+        }
+    }
+
+    fun triggerBiometric() {
+        val reason = biometricUnavailableReason()
+        if (reason != null) {
+            error = reason
+            return
+        }
+        cancellationSignal?.cancel()
+        val signal = CancellationSignal()
+        cancellationSignal = signal
+        error = null
+
+        val prompt = BiometricPrompt.Builder(context)
+            .setTitle("Unlock MyCash")
+            .setSubtitle("Verify with your fingerprint or face")
+            .setConfirmationRequired(false)
+            .setNegativeButton("Use PIN", mainExecutor) { _, _ ->
+                error = "Enter your MyCash PIN"
+            }
+            .build()
+        prompt.authenticate(
+            signal,
+            mainExecutor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                    cancellationSignal = null
+                    onUnlocked()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    cancellationSignal = null
+                    if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED
+                    ) {
+                        error = errString?.toString() ?: "Biometric unlock failed"
+                    }
+                }
+
+                override fun onAuthenticationFailed() {
+                    error = "Not recognized, try again"
+                }
+            }
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MyCashColors.Surface)
+            .padding(horizontal = 24.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Red error banner matching sample "app pin.jpg"
+        AnimatedVisibility(visible = error != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MyCashColors.Red)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    error ?: "Invalid Pin or Password",
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Dismiss",
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clickable { error = null }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(36.dp))
+
+        // Circular white logo badge matching sample
+        Box(
+            modifier = Modifier
+                .size(120.dp)
+                .shadow(10.dp, CircleShape, spotColor = Color.Black.copy(alpha = 0.08f))
+                .clip(CircleShape)
+                .background(MyCashColors.Surface),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = MyCashColors.Blue, fontWeight = FontWeight.Bold)) {
+                        append("My")
+                    }
+                    withStyle(SpanStyle(color = MyCashColors.Red, fontWeight = FontWeight.Bold)) {
+                        append("Cash")
+                    }
+                },
+                style = MaterialTheme.typography.headlineSmall
+            )
+        }
+
+        Spacer(Modifier.height(40.dp))
+
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "Welcome Back!",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MyCashColors.TextPrimary
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Please enter your MyCash PIN to unlock the app.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MyCashColors.TextSecondary
+            )
+            Spacer(Modifier.height(20.dp))
+            Text(
+                "Enter PIN",
+                style = MaterialTheme.typography.labelMedium,
+                color = MyCashColors.TextSecondary
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = pin,
+                onValueChange = {
+                    pin = it.filter { ch -> ch.isDigit() }
+                    error = null
+                },
+                isError = error == "Invalid Pin or Password",
+                visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                trailingIcon = {
+                    IconButton(onClick = { showPin = !showPin }) {
+                        Icon(
+                            imageVector = if (showPin) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = if (showPin) "Hide PIN" else "Show PIN",
+                            tint = MyCashColors.TextPrimary
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(20.dp))
+            Button(
+                onClick = {
+                    if (pin == expectedPin) onUnlocked() else error = "Invalid Pin or Password"
+                },
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.Red),
+                modifier = Modifier.fillMaxWidth().height(50.dp)
+            ) {
+                Text("Verify", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        Spacer(Modifier.height(32.dp))
+
+        if (biometricEnabled) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(MyCashColors.Red)
+                    .clickable { triggerBiometric() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Fingerprint,
+                    contentDescription = "Unlock with biometric",
+                    tint = Color.White,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+        }
+    }
+}

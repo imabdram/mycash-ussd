@@ -1,0 +1,6 @@
+[
+    {
+        "merged": "com.mycash.ussd.app-debug-55:/xml_accessibility_service_config.xml.flat",
+        "source": "com.mycash.ussd.app-main-57:/xml/accessibility_service_config.xml"
+    }
+]

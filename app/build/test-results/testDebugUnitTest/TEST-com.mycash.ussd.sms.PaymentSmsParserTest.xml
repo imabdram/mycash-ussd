@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.mycash.ussd.sms.PaymentSmsParserTest" tests="19" skipped="0" failures="0" errors="0" timestamp="2026-12-28T12:01:07" hostname="ABDIRAHMAN-PC" time="0.048">
+  <properties/>
+  <testcase name="sender allow-list is strict and case-insensitive" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.006"/>
+  <testcase name="EVC bare phone after ka heshay never misreads phone digits as amount" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.023"/>
+  <testcase name="EVC via Sahal sample parses amount phone and balance" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.001"/>
+  <testcase name="Sahal outgoing u dirtay is never parsed as incoming" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.0"/>
+  <testcase name="MyCash single-a Haraagagu with dollar sign parses" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.004"/>
+  <testcase name="MyCash payment with appended auto top-up receipt is parsed as payment" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.003"/>
+  <testcase name="Sahal sample C kaheshay and Haraagaadu balance" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.001"/>
+  <testcase name="reversal and OTP messages are ignored" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.0"/>
+  <testcase name="Sahal sample B with 252 prefix normalizes phone and balance" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.001"/>
+  <testcase name="MyCash standard incoming parses USD amount and balance" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.001"/>
+  <testcase name="MyCash merchant variant with colon balance parses" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.001"/>
+  <testcase name="fingerprint is stable for identical SMS and changes when body changes" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.002"/>
+  <testcase name="standalone MyCash top-up receipts and outgoing transfers stay ignored" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.0"/>
+  <testcase name="MyCash outgoing uwareejisay and airtime sale are ignored" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.0"/>
+  <testcase name="Sahal sample A parses amount phone and Haraagaagu balance" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.002"/>
+  <testcase name="Sahal Haraagadu variant balance is parsed" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.0"/>
+  <testcase name="MyCash payment with top-up phrasing without B1RTOP still parses payment segment" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.001"/>
+  <testcase name="Outgoing without ka heshay phrase and dollar fallback is rejected" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.0"/>
+  <testcase name="EVC outgoing transfer is rejected" classname="com.mycash.ussd.sms.PaymentSmsParserTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

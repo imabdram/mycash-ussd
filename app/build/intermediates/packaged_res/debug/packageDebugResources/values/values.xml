@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">Detects the MyCash *928* or Sahal *883*/*884* USSD PIN prompt, enters your saved PIN, and taps Send automatically. Works 100% offline.</string>
+    <string name="accessibility_service_label">mycash ussd auto-PIN</string>
+    <string name="app_name">mycash ussd</string>
+</resources>

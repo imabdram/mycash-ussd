@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.mycash.ussd.ussd.UssdDialogTextTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-28T12:01:07" hostname="ABDIRAHMAN-PC" time="0.012">
+  <properties/>
+  <testcase name="genuine carrier success replies still match success and not confirm" classname="com.mycash.ussd.ussd.UssdDialogTextTest" time="0.01"/>
+  <testcase name="confirm prompts with mahadsanid or confirmed are never carrier success" classname="com.mycash.ussd.ussd.UssdDialogTextTest" time="0.0"/>
+  <testcase name="Somali Dir 1 and U dir 1 and xaqiiji prompts are recognized" classname="com.mycash.ussd.ussd.UssdDialogTextTest" time="0.0"/>
+  <testcase name="bare mahadsanid or standalone confirmed are not enough to claim money was sent" classname="com.mycash.ussd.ussd.UssdDialogTextTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
