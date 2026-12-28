@@ -265,7 +265,7 @@ class MyCashAccessibilityService : AccessibilityService() {
             setOf("ok", "confirm", "continue", "yes", "haa")
         )
         private val RESULT_CLOSE_LABEL_SETS = listOf(
-            setOf("ok", "done", "close", "dismiss"),
+            setOf("ok", "done", "close", "dismiss", "waa yahay", "haa", "accept"),
             setOf("cancel")
         )
         private val ABORT_LABEL_SETS = listOf(
@@ -283,7 +283,7 @@ class MyCashAccessibilityService : AccessibilityService() {
             option = RegexOption.IGNORE_CASE
         )
         private val CARRIER_SUCCESS_REGEX = Regex(
-            pattern = """\bsuccess(?:ful|fully)?\b|\bcompleted\b|\b(?:payment|transfer|transaction)\s+confirmed\b|has\s+been\s+sent|you\s+(?:have\s+)?sent|\bsent\s+to\b|\b(?:la|waa\s+la|waad|u)\s+diray\b|\bguul\s+ayaa\b""",
+            pattern = """\bsuccess(?:ful|fully)?\b|\bcompleted\b|\b(?:payment|transfer|transaction)\s+confirmed\b|has\s+been\s+sent|you\s+(?:have\s+)?sent|\bsent\s+to\b|\b(?:la|waa\s+la|waad|u)\s+diray\b|\bguul\s+ayaa\b|\bguul\b|\bloo\s+wareejiyay\b|\bloo\s+diray\b|\bwaa\s+loo\b|\bu\s+dirtay\b|\bu\s+wareejisay\b""",
             option = RegexOption.IGNORE_CASE
         )
         private val CONFIRM_PROMPT_REGEX = Regex(

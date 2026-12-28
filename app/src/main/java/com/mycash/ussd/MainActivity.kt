@@ -400,14 +400,15 @@ private fun MainScaffold(app: MyCashApp) {
             title = "Add customer",
             initial = null,
             onDismiss = { showAddCustomer = false },
-            onSave = { name, mycash, sahal, payMode ->
+            onSave = { name, mycash, sahal, payMode, maxSendLimit ->
                 scope.launch {
                     app.database.customerDao().insert(
                         CustomerEntity(
                             name = name.trim(),
                             mycashNumber = PhoneNormalizer.normalize(mycash),
                             sahalNumber = PhoneNormalizer.normalize(sahal),
-                            payMode = payMode
+                            payMode = payMode,
+                            maxSendLimit = maxSendLimit
                         )
                     )
                     showAddCustomer = false
@@ -421,14 +422,15 @@ private fun MainScaffold(app: MyCashApp) {
             title = "Edit customer",
             initial = existing,
             onDismiss = { editingCustomer = null },
-            onSave = { name, mycash, sahal, payMode ->
+            onSave = { name, mycash, sahal, payMode, maxSendLimit ->
                 scope.launch {
                     app.database.customerDao().update(
                         existing.copy(
                             name = name.trim(),
                             mycashNumber = PhoneNormalizer.normalize(mycash),
                             sahalNumber = PhoneNormalizer.normalize(sahal),
-                            payMode = payMode
+                            payMode = payMode,
+                            maxSendLimit = maxSendLimit
                         )
                     )
                     editingCustomer = null
@@ -2008,17 +2010,18 @@ private fun CustomerDialog(
     title: String,
     initial: CustomerEntity?,
     onDismiss: () -> Unit,
-    onSave: (name: String, mycash: String, sahal: String, payMode: String) -> Unit
+    onSave: (name: String, mycash: String, sahal: String, payMode: String, maxSendLimit: Double) -> Unit
 ) {
     var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
     var mycash by remember(initial) { mutableStateOf(initial?.mycashNumber.orEmpty()) }
     var sahal by remember(initial) { mutableStateOf(initial?.sahalNumber.orEmpty()) }
     var payMode by remember(initial) { mutableStateOf(initial?.payMode ?: "BOTH") }
+    var maxSendLimitText by remember(initial) {
+        mutableStateOf(if (initial != null && initial.maxSendLimit > 0.0) initial.maxSendLimit.toString() else "")
+    }
 
-    val normalizedMyCash = PhoneNormalizer.normalize(mycash)
-    val normalizedSahal = PhoneNormalizer.normalize(sahal)
-    val isMyCashValid = normalizedMyCash.length in 6..15
-    val isSahalValid = normalizedSahal.length in 6..15
+    val isMyCashValid = PhoneNormalizer.isMerchantNumber(mycash) || (mycash.length == 10 && mycash.startsWith("0"))
+    val isSahalValid = PhoneNormalizer.isGolisMerchantNumber(sahal) || (sahal.length == 10 && sahal.startsWith("0"))
     val canSave = name.isNotBlank() && isMyCashValid && isSahalValid
 
     val maxDialogHeight = (LocalConfiguration.current.screenHeightDp - 48).dp.coerceAtLeast(320.dp)
@@ -2077,8 +2080,7 @@ private fun CustomerDialog(
                     CustomerFormField(
                         label = "Customer Name",
                         value = name,
-                        onValueChange = { name = it },
-                        placeholder = "Enter name"
+                        onValueChange = { name = it }
                     )
 
                     // Section 2: which wallet channel(s) we SEND OUT to the customer on (payMode)
@@ -2128,22 +2130,26 @@ private fun CustomerDialog(
                         CustomerFormField(
                             label = "MyCash Number (Amtel)",
                             value = mycash,
-                            onValueChange = { mycash = it },
-                            placeholder = "Amtel or 6-digit merchant",
+                            onValueChange = { mycash = it.take(10) },
                             keyboardType = KeyboardType.Phone,
                             badge = if (PhoneNormalizer.isMerchantNumber(mycash)) "Merchant (*926*)" else null
                         )
                         CustomerFormField(
                             label = "Sahal Number (Golis)",
                             value = sahal,
-                            onValueChange = { sahal = it },
-                            placeholder = "Golis number or 6-digit merchant",
+                            onValueChange = { sahal = it.take(10) },
                             keyboardType = KeyboardType.Phone,
                             badge = if (PhoneNormalizer.isGolisMerchantNumber(sahal)) "Merchant (*884*)" else null
                         )
+                        CustomerFormField(
+                            label = "Max Send Limit per Transaction ($ USD)",
+                            value = maxSendLimitText,
+                            onValueChange = { maxSendLimitText = it },
+                            keyboardType = KeyboardType.Number
+                        )
                         if ((mycash.isNotBlank() && !isMyCashValid) || (sahal.isNotBlank() && !isSahalValid)) {
                             Text(
-                                "Numbers must be 6–15 digits (letters or short fragments are not allowed).",
+                                "Phone numbers must be exactly 10 digits starting with 0 (or a valid 6-digit merchant number).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MyCashColors.Red
                             )
@@ -2151,7 +2157,10 @@ private fun CustomerDialog(
                     }
 
                     Button(
-                        onClick = { onSave(name, mycash, sahal, payMode) },
+                        onClick = {
+                            val limit = maxSendLimitText.trim().toDoubleOrNull() ?: 0.0
+                            onSave(name, mycash, sahal, payMode, limit.coerceAtLeast(0.0))
+                        },
                         enabled = canSave,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.Red),
@@ -2172,7 +2181,6 @@ private fun CustomerFormField(
     label: String,
     value: String,
     onValueChange: (String) -> Unit,
-    placeholder: String,
     keyboardType: KeyboardType = KeyboardType.Text,
     badge: String? = null
 ) {
@@ -2208,7 +2216,6 @@ private fun CustomerFormField(
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            placeholder = { Text(placeholder, maxLines = 1) },
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),

@@ -3,13 +3,18 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#991B1B"
-        android:pathData="M0,0h108v108h-108z"/>
+    <!-- Outer circle background in crisp white -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M54,24C37.43,24 24,37.43 24,54s13.43,30 30,30 30,-13.43 30,-30 -13.43,-30 -30,-30zM54,78C40.75,78 30,67.25 30,54s10.75,-24 24,-24 24,10.75 24,24 -10.75,24 -24,24z"/>
+        android:pathData="M54,12C30.8,12 12,30.8 12,54s18.8,42 42,42 42,-18.8 42,-42 -18.8,-42 -42,-42z"/>
+    
+    <!-- Top exchange arrow (Blue pointing right/up) -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M50,40h8v4h3v6h-3v14h3v6h-3v4h-8v-4h-3v-6h3v-14h-3v-6h3zM58,50h-4v14h4z"/>
+        android:fillColor="#0033F5"
+        android:pathData="M34,42h28l-8,-8l3,-3l14,14l-14,14l-3,-3l8,-8h-28z"/>
+
+    <!-- Bottom exchange arrow (Red pointing left/down) -->
+    <path
+        android:fillColor="#E60012"
+        android:pathData="M74,66h-28l8,8l-3,3l-14,-14l14,-14l3,3l-8,8h28z"/>
 </vector>

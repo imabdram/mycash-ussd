@@ -18,6 +18,7 @@ data class CustomerEntity(
     val sahalNumber: String,
     /** Which wallet channel we SEND to the customer on: MYCASH or SAHAL only (cross-wallet incoming only), or BOTH (auto-swap). */
     val payMode: String = "BOTH",
+    val maxSendLimit: Double = 0.0,
     val isEnabled: Boolean = true,
     val createdAt: Long = System.currentTimeMillis()
 )
