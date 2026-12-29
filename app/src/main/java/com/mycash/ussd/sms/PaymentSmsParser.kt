@@ -30,7 +30,7 @@ object PaymentSmsParser {
         option = RegexOption.IGNORE_CASE
     )
     private val outgoingPattern = Regex(
-        pattern = """\bu\s*dirtay\b|\bu\s*wareejisay\b|\byou\s+sent\b""",
+        pattern = """\bu\s*dirtay\b|\bu\s*wareejisay\b|\byou\s+sent\b|\bwaa\s+loo\s+diray\b|\bloo\s+diray\b|\bdiray\b|\bayaad\s+u\s+dirtay\b""",
         option = RegexOption.IGNORE_CASE
     )
     private val noisePattern = Regex(
