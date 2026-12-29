@@ -2078,9 +2078,25 @@ private fun CustomerDialog(
     onDismiss: () -> Unit,
     onSave: (name: String, mycash: String, sahal: String, payMode: String, maxSendLimit: Double) -> Unit
 ) {
+    fun displayPhone(raw: String): String {
+        val digits = raw.filter { it.isDigit() }
+        return when {
+            digits.length == 9 && digits.startsWith("6") || (digits.length == 9 && digits.startsWith("7")) -> "0$digits"
+            digits.length == 9 -> "0$digits"
+            else -> digits
+        }
+    }
+    fun isValidPhone(raw: String): Boolean {
+        val digits = raw.filter { it.isDigit() }
+        return PhoneNormalizer.isMerchantNumber(digits) ||
+            PhoneNormalizer.isGolisMerchantNumber(digits) ||
+            (digits.length == 10 && digits.startsWith("0")) ||
+            (digits.length == 9 && !digits.startsWith("0"))
+    }
+
     var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
-    var mycash by remember(initial) { mutableStateOf(initial?.mycashNumber.orEmpty()) }
-    var sahal by remember(initial) { mutableStateOf(initial?.sahalNumber.orEmpty()) }
+    var mycash by remember(initial) { mutableStateOf(displayPhone(initial?.mycashNumber.orEmpty())) }
+    var sahal by remember(initial) { mutableStateOf(displayPhone(initial?.sahalNumber.orEmpty())) }
     var payMode by remember(initial) { mutableStateOf(initial?.payMode ?: "BOTH") }
     var maxSendLimitText by remember(initial) {
         mutableStateOf(
@@ -2092,8 +2108,8 @@ private fun CustomerDialog(
         )
     }
 
-    val isMyCashValid = PhoneNormalizer.isMerchantNumber(mycash) || (mycash.length == 10 && mycash.startsWith("0"))
-    val isSahalValid = PhoneNormalizer.isGolisMerchantNumber(sahal) || (sahal.length == 10 && sahal.startsWith("0"))
+    val isMyCashValid = isValidPhone(mycash)
+    val isSahalValid = isValidPhone(sahal)
     val canSave = name.isNotBlank() && isMyCashValid && isSahalValid
 
     val maxDialogHeight = (LocalConfiguration.current.screenHeightDp - 48).dp.coerceAtLeast(320.dp)
@@ -2202,14 +2218,14 @@ private fun CustomerDialog(
                         CustomerFormField(
                             label = "MyCash Number (Amtel)",
                             value = mycash,
-                            onValueChange = { mycash = it.take(10) },
+                            onValueChange = { mycash = it.filter { ch -> ch.isDigit() }.take(10) },
                             keyboardType = KeyboardType.Phone,
                             badge = if (PhoneNormalizer.isMerchantNumber(mycash)) "Merchant (*926*)" else null
                         )
                         CustomerFormField(
                             label = "Sahal Number (Golis)",
                             value = sahal,
-                            onValueChange = { sahal = it.take(10) },
+                            onValueChange = { sahal = it.filter { ch -> ch.isDigit() }.take(10) },
                             keyboardType = KeyboardType.Phone,
                             badge = if (PhoneNormalizer.isGolisMerchantNumber(sahal)) "Merchant (*884*)" else null
                         )
