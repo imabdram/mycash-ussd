@@ -4,6 +4,7 @@ object PhoneNormalizer {
     fun normalize(raw: String): String {
         val digits = raw.filter { it.isDigit() }
         return when {
+            digits.startsWith("00252") && digits.length > 11 -> digits.removePrefix("00252")
             digits.startsWith("252") && digits.length > 9 -> digits.removePrefix("252")
             digits.startsWith("0") && digits.length > 8 -> digits.removePrefix("0")
             else -> digits

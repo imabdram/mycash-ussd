@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,8 +56,7 @@ import com.mycash.ussd.ui.theme.MyCashColors
 
 @Composable
 fun OnboardingScreen(
-    settings: SettingsStore,
-    onFinish: () -> Unit
+    settings: SettingsStore
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -67,6 +68,12 @@ fun OnboardingScreen(
     var pinSaved by remember { mutableStateOf(!settings.getPin().isNullOrEmpty()) }
     var selectedSim by remember { mutableIntStateOf(settings.getSelectedSimSlot()) }
     var selectedGolisSim by remember { mutableIntStateOf(settings.getGolisSimSlot()) }
+    var showSkipConfirm by remember { mutableStateOf(false) }
+    val missingSteps = buildList {
+        if (!runtimeGranted) add("SMS/Phone/Notification permissions")
+        if (!accessibilityEnabled) add("Accessibility auto-PIN")
+        if (!pinSaved) add("MyCash PIN")
+    }
 
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -254,19 +261,43 @@ fun OnboardingScreen(
         Spacer(Modifier.height(8.dp))
         Button(
             onClick = {
-                settings.setOnboardingDone(true)
-                onFinish()
+                if (missingSteps.isEmpty()) {
+                    settings.setOnboardingDone(true)
+                } else {
+                    showSkipConfirm = true
+                }
             },
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().height(50.dp)
         ) {
             Text(
-                if (runtimeGranted && accessibilityEnabled && pinSaved) "Finish setup"
-                else "Continue to app",
+                if (missingSteps.isEmpty()) "Finish setup" else "Continue to app",
                 fontWeight = FontWeight.SemiBold
             )
         }
         }
+    }
+
+    if (showSkipConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSkipConfirm = false },
+            title = { Text("Setup is not complete") },
+            text = {
+                Text(
+                    "Still missing: ${missingSteps.joinToString(", ")}. " +
+                        "Auto-send will not work until these steps are done. Continue anyway?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showSkipConfirm = false
+                    settings.setOnboardingDone(true)
+                }) { Text("Continue anyway") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSkipConfirm = false }) { Text("Go back") }
+            }
+        )
     }
 }
 

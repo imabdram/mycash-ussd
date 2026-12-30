@@ -86,6 +86,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,6 +101,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -111,12 +113,15 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.room.withTransaction
 import com.mycash.ussd.data.CustomerEntity
 import com.mycash.ussd.data.LocalBackup
 import com.mycash.ussd.data.TransactionEntity
 import com.mycash.ussd.service.MyCashForegroundService
 import com.mycash.ussd.sms.PhoneNormalizer
+import com.mycash.ussd.sms.SmsReceiver
 import com.mycash.ussd.ui.OnboardingScreen
 import com.mycash.ussd.ui.PermissionHelpers
 import com.mycash.ussd.ui.components.PastelIconBox
@@ -124,7 +129,9 @@ import com.mycash.ussd.ui.components.StatusBadge
 import com.mycash.ussd.ui.theme.MyCashColors
 import com.mycash.ussd.ui.theme.MyCashTheme
 import com.mycash.ussd.ussd.UssdQueue
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.security.MessageDigest
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -136,21 +143,31 @@ class MainActivity : ComponentActivity() {
         setContent {
             MyCashTheme {
                 val onboardingDone by app.settings.onboardingDone.collectAsState()
+                val lifecycleOwner = LocalLifecycleOwner.current
                 var unlocked by remember {
                     mutableStateOf(!app.settings.isAppLockEnabled() || app.settings.getPin().isNullOrEmpty())
                 }
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_STOP &&
+                            app.settings.isAppLockEnabled() &&
+                            !app.settings.getPin().isNullOrEmpty()
+                        ) {
+                            unlocked = false
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
                 when {
-                    !onboardingDone -> OnboardingScreen(
-                        settings = app.settings,
-                        onFinish = {}
-                    )
+                    !onboardingDone -> OnboardingScreen(settings = app.settings)
                     !unlocked -> AppLockScreen(
                         expectedPin = app.settings.getPin().orEmpty(),
                         biometricEnabled = app.settings.isBiometricEnabled(),
                         onUnlocked = { unlocked = true }
                     )
                     else -> {
-                        MyCashForegroundService.start(this@MainActivity)
+                        LaunchedEffect(Unit) { MyCashForegroundService.start(this@MainActivity) }
                         MainScaffold(app)
                     }
                 }
@@ -177,6 +194,7 @@ private fun MainScaffold(app: MyCashApp) {
     val customers by app.database.customerDao().observeAll().collectAsState(initial = emptyList())
     val transactions by app.database.transactionDao().observeRecent().collectAsState(initial = emptyList())
     val autoSend by app.settings.autoSendEnabled.collectAsState()
+    val globalLimit by app.settings.globalMaxSendLimit.collectAsState()
 
     val headerTitle = when (selectedTab) {
         0 -> "Customers"
@@ -293,6 +311,23 @@ private fun MainScaffold(app: MyCashApp) {
                             snackbarHostState.showSnackbar("Invalid $label number or amount for ${customer.name}")
                             return@launch
                         }
+                        if (!customer.isEnabled) {
+                            snackbarHostState.showSnackbar("Cannot send: ${customer.name} is paused.")
+                            return@launch
+                        }
+                        val effectiveLimit = if (customer.maxSendLimit > 0.0) customer.maxSendLimit else globalLimit
+                        if (effectiveLimit > 0.0 && amount > effectiveLimit) {
+                            snackbarHostState.showSnackbar(
+                                "Cannot send: amount exceeds limit of $${"%.2f".format(effectiveLimit)} for ${customer.name}."
+                            )
+                            return@launch
+                        }
+                        if (customer.payMode != "BOTH" && customer.payMode != channel) {
+                            snackbarHostState.showSnackbar(
+                                "Cannot send via $label: ${customer.name} is set to ${customer.payMode.lowercase()} only."
+                            )
+                            return@launch
+                        }
                         val txId = app.database.transactionDao().insert(
                             TransactionEntity(
                                 fingerprint = "manual-$channel-${customer.id}-${System.currentTimeMillis()}",
@@ -320,26 +355,40 @@ private fun MainScaffold(app: MyCashApp) {
                 onRetry = { tx ->
                     scope.launch {
                         val dao = app.database.transactionDao()
+                        val customerDao = app.database.customerDao()
                         val fresh = dao.getById(tx.id) ?: return@launch
+
+                        // Match only the incoming network column. Never fall back to the other wallet.
+                        val resolvedCustomer: CustomerEntity? = when {
+                            fresh.customerId != null -> customerDao.getById(fresh.customerId)
+                            fresh.provider == "MYCASH" -> {
+                                val matches = customerDao.findByMycashNumber(fresh.receivingNumber).distinctBy { it.id }
+                                if (matches.size > 1) {
+                                    snackbarHostState.showSnackbar("Cannot retry: multiple customers share this MyCash number.")
+                                    return@launch
+                                }
+                                matches.singleOrNull()
+                            }
+                            else -> {
+                                val matches = customerDao.findBySahalNumber(fresh.receivingNumber).distinctBy { it.id }
+                                if (matches.size > 1) {
+                                    snackbarHostState.showSnackbar("Cannot retry: multiple customers share this Sahal number.")
+                                    return@launch
+                                }
+                                matches.singleOrNull()
+                            }
+                        }
+                        var customerId = resolvedCustomer?.id ?: fresh.customerId
+                        var customerName = resolvedCustomer?.name ?: fresh.customerName
                         var target = fresh.targetNumber
                             ?.let { PhoneNormalizer.normalize(it) }
                             ?.takeIf { it.length >= 6 }
-                        var customerId = fresh.customerId
-                        var customerName = fresh.customerName
 
                         // Re-resolve target from the customer record so UNMATCHED or missing-target rows
                         // can be retried after adding/fixing the customer.
-                        if (target == null) {
-                            val customer = customerId?.let { cid ->
-                                app.database.customerDao().getById(cid)
-                            } ?: app.database.customerDao().findByMycashNumber(fresh.receivingNumber).firstOrNull()
-                                ?: app.database.customerDao().findBySahalNumber(fresh.receivingNumber).firstOrNull()
-                            if (customer != null) {
-                                customerId = customer.id
-                                customerName = customer.name
-                                val candidate = if (fresh.channel == "SAHAL") customer.sahalNumber else customer.mycashNumber
-                                target = PhoneNormalizer.normalize(candidate).takeIf { it.length >= 6 }
-                            }
+                        if (target == null && resolvedCustomer != null) {
+                            val candidate = if (fresh.channel == "SAHAL") resolvedCustomer.sahalNumber else resolvedCustomer.mycashNumber
+                            target = PhoneNormalizer.normalize(candidate).takeIf { it.length >= 6 }
                         }
 
                         if (target.isNullOrBlank()) {
@@ -347,6 +396,41 @@ private fun MainScaffold(app: MyCashApp) {
                             snackbarHostState.showSnackbar(
                                 "Cannot retry: no valid $channelLabel target number. Add/fix the customer number first."
                             )
+                            return@launch
+                        }
+
+                        // Re-check the same safety rules as an incoming SMS before queueing.
+                        val holdReason: String? = when {
+                            resolvedCustomer == null -> null
+                            !resolvedCustomer.isEnabled -> "Customer is paused"
+                            fresh.provider != "MANUAL" && !app.settings.autoSendEnabled.value -> "Auto-send is turned off"
+                            else -> {
+                                val effectiveLimit = if (resolvedCustomer.maxSendLimit > 0.0) {
+                                    resolvedCustomer.maxSendLimit
+                                } else {
+                                    app.settings.getGlobalMaxSendLimit()
+                                }
+                                val incomingMyCash = fresh.provider == "MYCASH"
+                                val routing = SmsReceiver.resolveRouting(
+                                    payMode = resolvedCustomer.payMode,
+                                    incomingMyCash = incomingMyCash,
+                                    mycashNumber = resolvedCustomer.mycashNumber,
+                                    sahalNumber = resolvedCustomer.sahalNumber
+                                )
+                                when {
+                                    effectiveLimit > 0.0 && fresh.amount > effectiveLimit ->
+                                        "Amount exceeds send limit of $${"%.2f".format(effectiveLimit)}"
+                                    !routing.modeAllowed ->
+                                        "Send mode mismatch: customer is set to ${resolvedCustomer.payMode.lowercase()} only"
+                                    routing.channel != fresh.channel ->
+                                        "Wallet channel changed; send via ${routing.channel.lowercase()} instead"
+                                    else -> null
+                                }
+                            }
+                        }
+                        if (holdReason != null) {
+                            dao.pauseForReview(fresh.id, holdReason)
+                            snackbarHostState.showSnackbar("Cannot retry: $holdReason")
                             return@launch
                         }
 
@@ -395,8 +479,6 @@ private fun MainScaffold(app: MyCashApp) {
         }
     }
 
-    val globalLimit = app.settings.getGlobalMaxSendLimit()
-
     if (showAddCustomer) {
         CustomerDialog(
             title = "Add customer",
@@ -405,16 +487,33 @@ private fun MainScaffold(app: MyCashApp) {
             onDismiss = { showAddCustomer = false },
             onSave = { name, mycash, sahal, payMode, maxSendLimit ->
                 scope.launch {
-                    app.database.customerDao().insert(
-                        CustomerEntity(
-                            name = name.trim(),
-                            mycashNumber = PhoneNormalizer.normalize(mycash),
-                            sahalNumber = PhoneNormalizer.normalize(sahal),
-                            payMode = payMode,
-                            maxSendLimit = maxSendLimit
-                        )
-                    )
-                    showAddCustomer = false
+                    val m = PhoneNormalizer.normalize(mycash)
+                    val s = PhoneNormalizer.normalize(sahal)
+                    val duplicateName = app.database.withTransaction {
+                        val customerDao = app.database.customerDao()
+                        val byMycash = if (m.length >= 6) customerDao.findByMycashNumber(m).firstOrNull() else null
+                        val bySahal = if (s.length >= 6) customerDao.findBySahalNumber(s).firstOrNull() else null
+                        val duplicate = byMycash ?: bySahal
+                        if (duplicate != null) {
+                            duplicate.name
+                        } else {
+                            customerDao.insert(
+                                CustomerEntity(
+                                    name = name.trim(),
+                                    mycashNumber = m,
+                                    sahalNumber = s,
+                                    payMode = payMode,
+                                    maxSendLimit = maxSendLimit
+                                )
+                            )
+                            null
+                        }
+                    }
+                    if (duplicateName != null) {
+                        snackbarHostState.showSnackbar("Number already used by $duplicateName")
+                    } else {
+                        showAddCustomer = false
+                    }
                 }
             }
         )
@@ -428,17 +527,38 @@ private fun MainScaffold(app: MyCashApp) {
             onDismiss = { editingCustomer = null },
             onSave = { name, mycash, sahal, payMode, maxSendLimit ->
                 scope.launch {
-                    app.database.customerDao().update(
-                        existing.copy(
-                            name = name.trim(),
-                            mycashNumber = PhoneNormalizer.normalize(mycash),
-                            sahalNumber = PhoneNormalizer.normalize(sahal),
-                            payMode = payMode,
-                            maxSendLimit = maxSendLimit
-                        )
-                    )
-                    editingCustomer = null
-                    snackbarHostState.showSnackbar("Updated ${name.trim()}")
+                    val m = PhoneNormalizer.normalize(mycash)
+                    val s = PhoneNormalizer.normalize(sahal)
+                    val duplicateName = app.database.withTransaction {
+                        val customerDao = app.database.customerDao()
+                        val byMycash = if (m.length >= 6) {
+                            customerDao.findByMycashNumber(m).firstOrNull { it.id != existing.id }
+                        } else null
+                        val bySahal = if (s.length >= 6) {
+                            customerDao.findBySahalNumber(s).firstOrNull { it.id != existing.id }
+                        } else null
+                        val duplicate = byMycash ?: bySahal
+                        if (duplicate != null) {
+                            duplicate.name
+                        } else {
+                            customerDao.update(
+                                existing.copy(
+                                    name = name.trim(),
+                                    mycashNumber = m,
+                                    sahalNumber = s,
+                                    payMode = payMode,
+                                    maxSendLimit = maxSendLimit
+                                )
+                            )
+                            null
+                        }
+                    }
+                    if (duplicateName != null) {
+                        snackbarHostState.showSnackbar("Number already used by $duplicateName")
+                    } else {
+                        editingCustomer = null
+                        snackbarHostState.showSnackbar("Updated ${name.trim()}")
+                    }
                 }
             }
         )
@@ -723,13 +843,21 @@ private fun ActivityTab(
     var search by remember { mutableStateOf("") }
     var statusFilter by remember { mutableStateOf<String?>(null) }
 
-    val startOfToday = remember {
-        Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
+    var startOfToday by remember { mutableStateOf(startOfTodayMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            val fresh = startOfTodayMillis()
+            if (fresh != startOfToday) startOfToday = fresh
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) startOfToday = startOfTodayMillis()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val todayTx = remember(transactions, startOfToday) {
         transactions.filter { it.timestamp >= startOfToday }
@@ -970,6 +1098,7 @@ private fun SettingsTab(
     val autoSend by app.settings.autoSendEnabled.collectAsState()
     val hasPin by app.settings.hasPin.collectAsState()
     val hasSahalPin by app.settings.hasSahalPin.collectAsState()
+    val globalLimit by app.settings.globalMaxSendLimit.collectAsState()
     val customers by app.database.customerDao().observeAll().collectAsState(initial = emptyList())
 
     var pinExpanded by remember { mutableStateOf(false) }
@@ -990,11 +1119,12 @@ private fun SettingsTab(
 
     var notifExpanded by remember { mutableStateOf(false) }
     var notifySent by remember { mutableStateOf(app.settings.isNotifyCustomerSent()) }
+    var notifyReceived by remember { mutableStateOf(app.settings.isNotifyPaymentReceived()) }
     var notifyUnknown by remember { mutableStateOf(app.settings.isNotifyUnknownPayment()) }
     var notifyFailed by remember { mutableStateOf(app.settings.isNotifyFailed()) }
     var notifyLowBalance by remember { mutableStateOf(app.settings.isNotifyLowBalance()) }
     var lowBalanceText by remember { mutableStateOf(app.settings.getLowBalanceThreshold().toString()) }
-    var globalLimitText by remember { mutableStateOf(app.settings.getGlobalMaxSendLimit().let { if (it > 0.0) it.toString() else "" }) }
+    var globalLimitText by remember { mutableStateOf(globalLimit.let { if (it > 0.0) it.toString() else "" }) }
 
     var simExpanded by remember { mutableStateOf(false) }
     var selectedSim by remember { mutableIntStateOf(app.settings.getSelectedSimSlot()) }
@@ -1009,9 +1139,9 @@ private fun SettingsTab(
         scope.launch {
             runCatching {
                 val json = LocalBackup.exportCustomers(customers)
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(json.toByteArray(Charsets.UTF_8))
-                }
+                val out = context.contentResolver.openOutputStream(uri)
+                    ?: error("Could not open the selected file")
+                out.use { it.write(json.toByteArray(Charsets.UTF_8)) }
                 customers.size
             }.onSuccess { count ->
                 onMessage("Exported $count customers")
@@ -1062,6 +1192,13 @@ private fun SettingsTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (app.settings.usingFallback) {
+            Text(
+                "Warning: secure storage is unavailable. Settings are saved in standard storage.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MyCashColors.Red
+            )
+        }
         // Global Max Send Limit Card
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -1104,9 +1241,16 @@ private fun SettingsTab(
                 )
                 OutlinedButton(
                     onClick = {
-                        val limit = globalLimitText.trim().toDoubleOrNull() ?: 0.0
-                        app.settings.setGlobalMaxSendLimit(limit.coerceAtLeast(0.0))
-                        onMessage("Global limit saved ($$limit)")
+                        val raw = globalLimitText.trim()
+                        val limit = if (raw.isEmpty()) 0.0 else raw.toDoubleOrNull()
+                        if (limit == null || !limit.isFinite() || limit < 0.0) {
+                            onMessage("Enter a valid limit (0 or more)")
+                        } else {
+                            app.settings.setGlobalMaxSendLimit(limit)
+                            val saved = app.settings.getGlobalMaxSendLimit()
+                            globalLimitText = if (saved > 0.0) saved.toString() else ""
+                            onMessage("Global limit saved ($$saved)")
+                        }
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1368,6 +1512,7 @@ private fun SettingsTab(
                             )
                             Switch(
                                 checked = appLockEnabled,
+                                enabled = hasPin,
                                 onCheckedChange = {
                                     appLockEnabled = it
                                     app.settings.setAppLockEnabled(it)
@@ -1377,6 +1522,13 @@ private fun SettingsTab(
                                     checkedThumbColor = Color.White,
                                     checkedTrackColor = MyCashColors.Red
                                 )
+                            )
+                        }
+                        if (!hasPin) {
+                            Text(
+                                "Save a MyCash PIN first to enable App lock.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MyCashColors.TextSecondary
                             )
                         }
                         Row(
@@ -1558,6 +1710,10 @@ private fun SettingsTab(
                             notifySent = it
                             app.settings.setNotifyCustomerSent(it)
                         }
+                        NotificationToggleRow("Payment received", notifyReceived) {
+                            notifyReceived = it
+                            app.settings.setNotifyPaymentReceived(it)
+                        }
                         NotificationToggleRow("Unknown payment", notifyUnknown) {
                             notifyUnknown = it
                             app.settings.setNotifyUnknownPayment(it)
@@ -1581,9 +1737,15 @@ private fun SettingsTab(
                         )
                         OutlinedButton(
                             onClick = {
-                                lowBalanceText.trim().toDoubleOrNull()?.let {
-                                    app.settings.setLowBalanceThreshold(it)
-                                    onMessage("Alert threshold saved ($$it)")
+                                val raw = lowBalanceText.trim()
+                                val threshold = if (raw.isEmpty()) 0.0 else raw.toDoubleOrNull()
+                                if (threshold == null || !threshold.isFinite() || threshold < 0.0) {
+                                    onMessage("Enter a valid threshold (0 or more)")
+                                } else {
+                                    app.settings.setLowBalanceThreshold(threshold)
+                                    val saved = app.settings.getLowBalanceThreshold()
+                                    lowBalanceText = saved.toString()
+                                    onMessage("Alert threshold saved ($$saved)")
                                 }
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -1934,16 +2096,7 @@ private fun TransactionDetailDialog(
                             DetailRow("Provider Response", tx.note ?: "No carrier dialog or error recorded.")
                             DetailRow(
                                 "Error Explanation",
-                                when {
-                                    tx.status == "SENT" -> "Success. Carrier confirmed the transaction."
-                                    tx.status == "UNCONFIRMED" -> "Timeout / Unknown outcome. PIN was submitted, but carrier response dialog was not read in time."
-                                    tx.status == "FAILED" && (tx.note?.contains("balance", true) == true) -> "Insufficient balance. Carrier rejected transaction due to low wallet funds."
-                                    tx.status == "FAILED" && (tx.note?.contains("PIN", true) == true) -> "Incorrect PIN. Carrier rejected transaction due to wrong PIN."
-                                    tx.status == "FAILED" -> "Provider or app execution error. Check note for details."
-                                    tx.status == "PAUSED" -> "Application rule hold (Auto-send disabled, customer paused, or wallet mode mismatch)."
-                                    tx.status == "UNMATCHED" -> "Customer lookup failed. Incoming number has no unique customer match."
-                                    else -> "Pending or queued for execution."
-                                }
+                                diagnosticsExplanation(tx.status, tx.note)
                             )
                             DetailRow("Channel", "${tx.channel} (${if (tx.channel == "SAHAL") "Golis SIM" else "Amtel SIM"})")
                             DetailRow("Fingerprint", tx.fingerprint.take(12) + "…")
@@ -2080,18 +2233,33 @@ private fun CustomerDialog(
 ) {
     fun displayPhone(raw: String): String {
         val digits = raw.filter { it.isDigit() }
-        return when {
-            digits.length == 9 && digits.startsWith("6") || (digits.length == 9 && digits.startsWith("7")) -> "0$digits"
-            digits.length == 9 -> "0$digits"
-            else -> digits
-        }
+        return if (digits.length == 9 && digits.first() in "679") "0$digits" else digits
     }
-    fun isValidPhone(raw: String): Boolean {
+    fun isValidMyCash(raw: String): Boolean {
         val digits = raw.filter { it.isDigit() }
         return PhoneNormalizer.isMerchantNumber(digits) ||
-            PhoneNormalizer.isGolisMerchantNumber(digits) ||
             (digits.length == 10 && digits.startsWith("0")) ||
-            (digits.length == 9 && !digits.startsWith("0"))
+            (digits.length == 9 && digits.first() in "679")
+    }
+    fun isValidSahal(raw: String): Boolean {
+        val digits = raw.filter { it.isDigit() }
+        return PhoneNormalizer.isGolisMerchantNumber(digits) ||
+            (digits.length == 10 && digits.startsWith("0")) ||
+            (digits.length == 9 && digits.first() in "679")
+    }
+    fun sanitizePhoneInput(raw: String): String {
+        val digits = raw.filter { it.isDigit() }
+        return when {
+            digits.startsWith("00252") && digits.length > 11 -> {
+                val n = PhoneNormalizer.normalize(digits)
+                if (n.length == 9) "0$n" else n
+            }
+            digits.startsWith("252") && digits.length > 9 -> {
+                val n = PhoneNormalizer.normalize(digits)
+                if (n.length == 9) "0$n" else n
+            }
+            else -> digits.take(10)
+        }
     }
 
     var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
@@ -2100,17 +2268,15 @@ private fun CustomerDialog(
     var payMode by remember(initial) { mutableStateOf(initial?.payMode ?: "BOTH") }
     var maxSendLimitText by remember(initial) {
         mutableStateOf(
-            when {
-                initial != null && initial.maxSendLimit > 0.0 -> initial.maxSendLimit.toString()
-                globalLimit > 0.0 -> globalLimit.toString()
-                else -> ""
-            }
+            if (initial != null && initial.maxSendLimit > 0.0) initial.maxSendLimit.toString() else ""
         )
     }
 
-    val isMyCashValid = isValidPhone(mycash)
-    val isSahalValid = isValidPhone(sahal)
-    val canSave = name.isNotBlank() && isMyCashValid && isSahalValid
+    val isMyCashValid = isValidMyCash(mycash)
+    val isSahalValid = isValidSahal(sahal)
+    val parsedLimit = if (maxSendLimitText.isBlank()) 0.0 else maxSendLimitText.trim().toDoubleOrNull()
+    val limitValid = parsedLimit != null && parsedLimit.isFinite() && parsedLimit >= 0.0
+    val canSave = name.isNotBlank() && isMyCashValid && isSahalValid && limitValid
 
     val maxDialogHeight = (LocalConfiguration.current.screenHeightDp - 48).dp.coerceAtLeast(320.dp)
     Dialog(onDismissRequest = onDismiss) {
@@ -2218,32 +2384,33 @@ private fun CustomerDialog(
                         CustomerFormField(
                             label = "MyCash Number (Amtel)",
                             value = mycash,
-                            onValueChange = { mycash = it.filter { ch -> ch.isDigit() }.take(10) },
+                            onValueChange = { mycash = sanitizePhoneInput(it) },
                             keyboardType = KeyboardType.Phone,
-                            badge = if (PhoneNormalizer.isMerchantNumber(mycash)) "Merchant (*926*)" else null
+                            badge = if (PhoneNormalizer.isMerchantNumber(mycash)) "Merchant (*926*)" else null,
+                            errorText = if (mycash.isNotBlank() && !isMyCashValid) "Enter a 10-digit mobile number or 6-digit merchant number" else null
                         )
                         CustomerFormField(
                             label = "Sahal Number (Golis)",
                             value = sahal,
-                            onValueChange = { sahal = it.filter { ch -> ch.isDigit() }.take(10) },
+                            onValueChange = { sahal = sanitizePhoneInput(it) },
                             keyboardType = KeyboardType.Phone,
-                            badge = if (PhoneNormalizer.isGolisMerchantNumber(sahal)) "Merchant (*884*)" else null
+                            badge = if (PhoneNormalizer.isGolisMerchantNumber(sahal)) "Merchant (*884*)" else null,
+                            errorText = if (sahal.isNotBlank() && !isSahalValid) "Enter a 10-digit mobile number or 6-digit merchant number" else null
                         )
                         CustomerFormField(
                             label = "Max Send Limit per Transaction ($ USD)",
                             value = maxSendLimitText,
                             onValueChange = { maxSendLimitText = it },
-                            keyboardType = KeyboardType.Number
+                            keyboardType = KeyboardType.Decimal,
+                            placeholder = if (globalLimit > 0.0) "Global: $globalLimit" else "No limit",
+                            errorText = if (!limitValid) "Enter 0 or more" else null,
+                            helperText = "Leave blank to use the global limit."
                         )
-                        if ((mycash.isNotBlank() && !isMyCashValid) || (sahal.isNotBlank() && !isSahalValid)) {
-                            // Error validation check remains silent per requirement
-                        }
                     }
 
                     Button(
                         onClick = {
-                            val limit = maxSendLimitText.trim().toDoubleOrNull() ?: 0.0
-                            onSave(name, mycash, sahal, payMode, limit.coerceAtLeast(0.0))
+                            onSave(name, mycash, sahal, payMode, parsedLimit ?: 0.0)
                         },
                         enabled = canSave,
                         shape = RoundedCornerShape(12.dp),
@@ -2266,7 +2433,10 @@ private fun CustomerFormField(
     value: String,
     onValueChange: (String) -> Unit,
     keyboardType: KeyboardType = KeyboardType.Text,
-    badge: String? = null
+    badge: String? = null,
+    placeholder: String? = null,
+    errorText: String? = null,
+    helperText: String? = null
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -2300,13 +2470,23 @@ private fun CustomerFormField(
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
+            placeholder = placeholder?.let { { Text(it) } },
+            isError = errorText != null,
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
+                .heightIn(min = 54.dp)
         )
+        val message = errorText ?: helperText
+        if (message != null) {
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (errorText != null) MyCashColors.Red else MyCashColors.TextSecondary
+            )
+        }
     }
 }
 
@@ -2321,6 +2501,9 @@ private fun AppLockScreen(
     var pin by remember { mutableStateOf("") }
     var showPin by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var info by remember { mutableStateOf<String?>(null) }
+    var wrongAttempts by remember { mutableStateOf(0) }
+    var lockedUntil by remember { mutableStateOf(0L) }
     var cancellationSignal by remember { mutableStateOf<CancellationSignal?>(null) }
 
     DisposableEffect(Unit) {
@@ -2370,7 +2553,8 @@ private fun AppLockScreen(
             .setSubtitle("Verify with your fingerprint or face")
             .setConfirmationRequired(false)
             .setNegativeButton("Use PIN", mainExecutor) { _, _ ->
-                error = "Enter your MyCash PIN"
+                error = null
+                info = "Enter your MyCash PIN below"
             }
             .build()
         prompt.authenticate(
@@ -2472,6 +2656,14 @@ private fun AppLockScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MyCashColors.TextSecondary
             )
+            if (info != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    info.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MyCashColors.BlueMid
+                )
+            }
             Spacer(Modifier.height(20.dp))
             Text(
                 "Enter PIN",
@@ -2484,6 +2676,7 @@ private fun AppLockScreen(
                 onValueChange = {
                     pin = it.filter { ch -> ch.isDigit() }
                     error = null
+                    info = null
                 },
                 isError = error == "Invalid Pin or Password",
                 visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
@@ -2504,8 +2697,29 @@ private fun AppLockScreen(
             Spacer(Modifier.height(20.dp))
             Button(
                 onClick = {
-                    if (pin == expectedPin) onUnlocked() else error = "Invalid Pin or Password"
+                    val now = System.currentTimeMillis()
+                    when {
+                        now < lockedUntil -> error = "Too many attempts. Wait a few seconds."
+                        MessageDigest.isEqual(
+                            pin.toByteArray(Charsets.UTF_8),
+                            expectedPin.toByteArray(Charsets.UTF_8)
+                        ) -> {
+                            info = null
+                            onUnlocked()
+                        }
+                        else -> {
+                            wrongAttempts++
+                            if (wrongAttempts >= 3) {
+                                wrongAttempts = 0
+                                lockedUntil = now + 5_000L
+                                error = "Too many attempts. Wait 5 seconds."
+                            } else {
+                                error = "Invalid Pin or Password"
+                            }
+                        }
+                    }
                 },
+                enabled = pin.isNotEmpty(),
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.Red),
                 modifier = Modifier.fillMaxWidth().height(50.dp)
@@ -2533,5 +2747,36 @@ private fun AppLockScreen(
                 )
             }
         }
+    }
+}
+
+private fun startOfTodayMillis(): Long =
+    Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+internal fun diagnosticsExplanation(status: String, note: String?): String {
+    val text = note.orEmpty()
+    val wrongPin = Regex(
+        """\b(?:wrong|incorrect|invalid)\s+pin\b|\bpin\s+(?:is\s+)?(?:wrong|incorrect|invalid|blocked)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    val lowBalance = Regex(
+        """\binsufficient\s+(?:balance|funds)\b|\bnot\s+enough\b|\blow\s+balance\b""",
+        RegexOption.IGNORE_CASE
+    )
+    return when {
+        status == "SENT" -> "Success. Carrier confirmed the transaction."
+        status == "UNCONFIRMED" -> "Timeout / Unknown outcome. PIN was submitted, but the carrier reply was not read in time."
+        status == "FAILED" && wrongPin.containsMatchIn(text) -> "Incorrect PIN. Carrier rejected the transaction because of a wrong PIN."
+        status == "FAILED" && lowBalance.containsMatchIn(text) -> "Insufficient balance. Carrier rejected the transaction because the wallet balance is too low."
+        status == "FAILED" && text.contains("timeout", ignoreCase = true) -> "Timeout. The PIN dialog or carrier reply did not finish in time."
+        status == "FAILED" -> "Provider or app error. Check the note for details."
+        status == "PAUSED" -> "App rule hold (auto-send off, customer paused, limit, or wallet mode)."
+        status == "UNMATCHED" -> "Customer lookup failed. No unique customer matches this number."
+        else -> "Pending or queued for execution."
     }
 }

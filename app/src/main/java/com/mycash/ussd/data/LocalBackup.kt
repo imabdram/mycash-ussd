@@ -20,6 +20,7 @@ object LocalBackup {
                     put("mycashNumber", c.mycashNumber)
                     put("sahalNumber", c.sahalNumber)
                     put("payMode", c.payMode)
+                    put("maxSendLimit", c.maxSendLimit)
                     put("isEnabled", c.isEnabled)
                 }
             )
@@ -53,12 +54,15 @@ object LocalBackup {
                 "MYCASH", "SAHAL", "BOTH" -> rawMode
                 else -> "BOTH"
             }
+            val rawLimit = obj.optDouble("maxSendLimit", 0.0)
+            val maxSendLimit = if (rawLimit.isFinite() && rawLimit >= 0.0) rawLimit else 0.0
             result.add(
                 CustomerEntity(
                     name = name,
                     mycashNumber = mycash,
                     sahalNumber = sahal,
                     payMode = payMode,
+                    maxSendLimit = maxSendLimit,
                     isEnabled = obj.optBoolean("isEnabled", true)
                 )
             )

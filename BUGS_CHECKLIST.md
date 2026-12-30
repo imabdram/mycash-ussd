@@ -1,0 +1,36 @@
+# Bugs Fixed Checklist
+
+- [x] B-01 — The app no longer deletes the database when a migration is missing or fails.
+- [x] B-02 — PIN is typed only into trusted phone/dialer windows, not any app that looks like USSD.
+- [x] B-03 — Timeout cleanup clears PIN text and closes with Cancel/Back; it never clicks OK to submit.
+- [x] B-04 — Retry uses the same wallet that received the payment, so it cannot cross-match.
+- [x] B-05 — Retry checks disabled customer, limit, wallet mode, and auto-send before queueing.
+- [x] B-06 — App lock needs a PIN, re-locks after background, and compares PIN safely.
+- [x] B-07 — Saving SMS senders keeps default senders such as MYCASH and AMTEL.
+- [x] B-08 — Manual customer save blocks duplicate wallet numbers.
+- [x] B-09 — Encrypted settings storage starts safely and is reused for notifications.
+- [x] B-10 — The USSD session waits longer than the queue, so late replies are not lost.
+- [x] B-11 — A valid PIN prompt is not treated as a carrier failure.
+- [x] B-12 — Customer max send limit is saved in backup export and import.
+- [x] B-13 — Export fails clearly if the output file cannot be opened.
+- [x] B-14 — Numbers starting with 00252 are normalized like other prefixes.
+- [x] B-15 — EVCPlus and Zaad messages are labeled by their real provider.
+- [x] B-16 — MyCash phone extraction ignores transaction IDs.
+- [x] B-17 — MyCash duplicate check ignores appended top-up text.
+- [x] B-18 — Activity loads all transactions and updates the Today date after midnight.
+- [x] B-19 — New customer leaves the limit blank to use the global limit.
+- [x] B-20 — Phone input normalizes pasted numbers and validates each wallet.
+- [x] B-21 — Diagnostics use exact error phrases instead of broad words.
+- [x] B-22 — Manual send checks disabled customer, limit, and wallet mode.
+- [x] B-23 — Auto rows pause when auto-send is turned off.
+- [x] B-24 — Missing phone permission is reported and treated as unknown call state.
+- [x] B-25 — Notifications use explicit categories, safe IDs, and open the app.
+- [x] B-26 — Limit and threshold save only valid values and show the saved value.
+- [x] B-27 — The Add Customer dialog uses the current global limit.
+- [x] B-28 — Foreground service starts once per screen, not every recomposition.
+- [x] B-29 — Onboarding warns before finishing without required setup.
+- [x] B-30 — Biometric “Use PIN” shows helper text, not a red error.
+- [x] B-31 — Unused settings key and dependency were removed.
+- [x] B-32 — README matches the current timeouts, notifications, and build command.
+- [x] B-33 — Queue rejects invalid amounts before dialing.
+- [x] B-34 — Migration normalizes old phone numbers when copying them.

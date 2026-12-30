@@ -8,6 +8,7 @@ import android.util.Log
 import com.mycash.ussd.MyCashApp
 import com.mycash.ussd.data.CustomerEntity
 import com.mycash.ussd.data.TransactionEntity
+import com.mycash.ussd.notifications.NotificationCategory
 import com.mycash.ussd.notifications.Notifications
 import com.mycash.ussd.service.MyCashForegroundService
 import kotlinx.coroutines.CoroutineScope
@@ -25,18 +26,7 @@ class SmsReceiver : BroadcastReceiver() {
         if (body.isBlank()) return
 
         val app = context.applicationContext as MyCashApp
-        val allowedSenders = buildSet {
-            app.settings.getAllowedSenders()
-                .split(",")
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .forEach { add(it) }
-            add(app.settings.getSahalSender())
-            add(app.settings.getEvcPlusSender())
-            add(app.settings.getZaadSender())
-            add(app.settings.getMyCashSender())
-            add("EVCPlus")
-        }
+        val allowedSenders = app.settings.getAllowedSendersSet()
 
         // Strict sender verification: body text can never bypass the sender allow-list.
         if (!PaymentSmsParser.isSenderAllowed(sender, allowedSenders)) return
@@ -118,14 +108,16 @@ class SmsReceiver : BroadcastReceiver() {
                     val threshold = app.settings.getLowBalanceThreshold()
                     val balanceValue = parsed.balance?.toDoubleOrNull()
                     if (threshold > 0.0 && balanceValue != null && balanceValue < threshold) {
-                        runCatching { Notifications.notifyLowBalance(app, parsed.provider, balanceValue, threshold) }
+                        runCatching { Notifications.notifyLowBalance(app, parsed.provider, balanceValue, threshold, app.settings) }
                     }
                     if (status == "QUEUED") {
                         runCatching {
                             Notifications.notifyTransfer(
                                 app,
+                                NotificationCategory.RECEIVED,
                                 "Payment received",
-                                "${parsed.provider} $${"%.2f".format(parsed.amount)} from ${customer?.name ?: parsed.senderPhone} queued."
+                                "${parsed.provider} $${"%.2f".format(parsed.amount)} from ${customer?.name ?: parsed.senderPhone} queued.",
+                                app.settings
                             )
                         }
                         app.queue.enqueue(txId)
@@ -133,8 +125,10 @@ class SmsReceiver : BroadcastReceiver() {
                         runCatching {
                             Notifications.notifyTransfer(
                                 app,
+                                NotificationCategory.REVIEW,
                                 "Payment needs review",
-                                "${parsed.provider} $${"%.2f".format(parsed.amount)} from ${parsed.senderPhone}: ${note.orEmpty()}"
+                                "${parsed.provider} $${"%.2f".format(parsed.amount)} from ${parsed.senderPhone}: ${note.orEmpty()}",
+                                app.settings
                             )
                         }
                     }

@@ -13,12 +13,14 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.mycash.ussd.data.SettingsStore
 import com.mycash.ussd.data.TransactionDao
+import com.mycash.ussd.notifications.NotificationCategory
 import com.mycash.ussd.notifications.Notifications
 import com.mycash.ussd.sms.PhoneNormalizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -42,8 +44,15 @@ data class ActiveUssdSession(
     @Volatile var resultMessage: String? = null
 ) {
     companion object {
-        const val SESSION_MAX_AGE_MS = 75_000L
+        const val SESSION_MAX_AGE_MS = UssdTimeouts.SESSION_MAX_AGE_MS
     }
+}
+
+/** Single timeout budget so the accessibility session always outlives the queue waits. */
+object UssdTimeouts {
+    const val PIN_WAIT_MS = 35_000L
+    const val RESULT_WAIT_MS = 45_000L
+    const val SESSION_MAX_AGE_MS = PIN_WAIT_MS + RESULT_WAIT_MS + 15_000L
 }
 
 object UssdSessionHolder {
@@ -111,10 +120,19 @@ class UssdQueue(
     private suspend fun process(txId: Long) {
         val tx = transactionDao.getById(txId) ?: return
         if (tx.status != "QUEUED") return
-        val target = tx.targetNumber?.let { PhoneNormalizer.normalize(it) }?.takeIf { it.isNotBlank() }
         val isSahalSend = tx.channel == "SAHAL"
         val label = if (isSahalSend) "Sahal" else "MyCash"
 
+        if (!tx.amount.isFinite() || tx.amount <= 0.0) {
+            markFailed(txId, label, "Invalid amount", code = null)
+            return
+        }
+        // Only SMS/auto rows obey the auto-send switch; manual sends stay allowed.
+        if (tx.provider != "MANUAL" && !settings.autoSendEnabled.value) {
+            transactionDao.updateStatus(txId, "PAUSED", "Auto-send is turned off")
+            return
+        }
+        val target = tx.targetNumber?.let { PhoneNormalizer.normalize(it) }?.takeIf { it.length >= 6 }
         if (target == null) {
             markFailed(txId, label, "Missing or invalid target number", code = null)
             return
@@ -133,6 +151,12 @@ class UssdQueue(
             markFailed(txId, label, msg, code = null)
             return
         }
+        if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_PHONE_STATE)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            markFailed(txId, label, "Phone permission missing (READ_PHONE_STATE)", code = null)
+            return
+        }
         if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.CALL_PHONE)
             != PackageManager.PERMISSION_GRANTED
         ) {
@@ -145,13 +169,24 @@ class UssdQueue(
 
         var attempt = 1
         while (attempt <= MAX_ATTEMPTS) {
-            if (callMonitor.isCallActive()) {
-                transactionDao.updateStatus(txId, "QUEUED", "Waiting for active call to end")
-                val ended = callMonitor.awaitCallEnded(CALL_WAIT_TIMEOUT_MS)
-                if (!ended) {
-                    markFailed(txId, label, "Phone call still in progress after 3 minutes. Tap Retry when free.", code)
+            when (callMonitor.callStatus()) {
+                CallStatus.ACTIVE -> {
+                    transactionDao.updateStatus(txId, "QUEUED", "Waiting for active call to end")
+                    val ended = callMonitor.awaitCallEnded(CALL_WAIT_TIMEOUT_MS)
+                    if (!ended) {
+                        val note = when (callMonitor.callStatus()) {
+                            CallStatus.UNKNOWN -> "Cannot read phone call state (READ_PHONE_STATE missing or telephony unavailable)"
+                            else -> "Phone call still in progress after 3 minutes. Tap Retry when free."
+                        }
+                        markFailed(txId, label, note, code)
+                        return
+                    }
+                }
+                CallStatus.UNKNOWN -> {
+                    markFailed(txId, label, "Cannot read phone call state (READ_PHONE_STATE missing or telephony unavailable)", code)
                     return
                 }
+                CallStatus.IDLE -> Unit
             }
 
             // Atomic transition: only one worker/retry can move this row from QUEUED to SENDING.
@@ -168,8 +203,10 @@ class UssdQueue(
                     runCatching {
                         Notifications.notifyTransfer(
                             context,
+                            NotificationCategory.SENT,
                             "$label sent",
-                            result.message?.takeIf { it.isNotBlank() }?.let { "$code — $it" } ?: "$code confirmed by carrier"
+                            result.message?.takeIf { it.isNotBlank() }?.let { "$code — $it" } ?: "$code confirmed by carrier",
+                            settings
                         )
                     }
                     return
@@ -182,8 +219,10 @@ class UssdQueue(
                     runCatching {
                         Notifications.notifyTransfer(
                             context,
+                            NotificationCategory.REVIEW,
                             "$label unconfirmed — check balance",
-                            "$code: ${result.message}"
+                            "$code: ${result.message}",
+                            settings
                         )
                     }
                     return
@@ -215,8 +254,10 @@ class UssdQueue(
         runCatching {
             Notifications.notifyTransfer(
                 context,
+                NotificationCategory.FAILED,
                 "$label failed",
-                if (code.isNullOrEmpty()) message else "$code: $message"
+                if (code.isNullOrEmpty()) message else "$code: $message",
+                settings
             )
         }
     }
@@ -253,7 +294,7 @@ class UssdQueue(
                 partialLock = powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKELOCK_TAG)
                     ?.apply {
                         setReferenceCounted(false)
-                        acquire(TIMEOUT_MS + POST_PIN_RESULT_TIMEOUT_MS + 20_000L)
+                        acquire(UssdTimeouts.PIN_WAIT_MS + UssdTimeouts.RESULT_WAIT_MS + 20_000L)
                     }
             }
             if (powerManager?.isInteractive == false) {
@@ -281,7 +322,7 @@ class UssdQueue(
                 )
             }
 
-            val pinPhaseDone = withTimeoutOrNull(TIMEOUT_MS) {
+            val pinPhaseDone = withTimeoutOrNull(UssdTimeouts.PIN_WAIT_MS) {
                 while (!session.pinEntered && !session.completed.isCompleted) {
                     delay(200)
                 }
@@ -303,7 +344,7 @@ class UssdQueue(
             }
 
             // PIN was submitted via Send: stay in session and watch carrier reply instead of marking SENT instantly.
-            val confirmed = withTimeoutOrNull(POST_PIN_RESULT_TIMEOUT_MS) {
+            val confirmed = withTimeoutOrNull(UssdTimeouts.RESULT_WAIT_MS) {
                 while (!session.completed.isCompleted) {
                     delay(200)
                 }
@@ -315,14 +356,25 @@ class UssdQueue(
                     message = session.resultMessage ?: "Carrier rejected or cancelled the USSD request",
                     canAutoRetry = false
                 )
-                null -> AttemptResult.Unconfirmed(
-                    "PIN submitted for $code but carrier reply was not read in time. Check wallet balance/SMS before retrying."
-                )
+                null -> {
+                    // Last-chance read: some carriers show the final result briefly or in a window we sampled late.
+                    val late = scanFinalResultNow(session)
+                    when (late) {
+                        true -> AttemptResult.Submitted(message = session.resultMessage)
+                        false -> AttemptResult.Failed(
+                            message = session.resultMessage ?: "Carrier rejected or cancelled the USSD request",
+                            canAutoRetry = false
+                        )
+                        null -> AttemptResult.Unconfirmed(
+                            "PIN submitted for $code but carrier reply was not read in time. Check wallet balance/SMS before retrying."
+                        )
+                    }
+                }
             }
         } finally {
             // Close lingering USSD dialogs so they don't block the retry or next queued payment.
             MyCashAccessibilityService.instance?.let { service ->
-                runCatching { service.dismissDialogSafely() }
+                runCatching { service.dismissDialogSafely(session) }
             }
             if (UssdSessionHolder.active === session) {
                 UssdSessionHolder.active = null
@@ -349,6 +401,39 @@ class UssdQueue(
             }
         }
         context.startActivity(intent)
+    }
+
+    /** One last synchronous scan before giving up as UNCONFIRMED (handles missed/late accessibility events). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun scanFinalResultNow(session: ActiveUssdSession): Boolean? {
+        if (session.completed.isCompleted) return runCatching { session.completed.getCompleted() }.getOrNull()
+        val service = MyCashAccessibilityService.instance ?: return null
+        for (root in service.currentUssdRoots()) {
+            val pkg = runCatching { root.packageName?.toString() }.getOrNull()
+            val text = runCatching { service.collectVisibleText(root) }.getOrNull().orEmpty().trim()
+            if (text.isEmpty()) continue
+            val trustedWindow = service.isTrustedPackage(pkg)
+            if (!trustedWindow) continue
+            if (!MyCashAccessibilityService.belongsToSession(session.expectedCode, text, trustedWindow)) continue
+            if (MyCashAccessibilityService.isPinPromptText(text) || MyCashAccessibilityService.isConfirmPromptText(text)) continue
+
+            val looksUssd = MyCashAccessibilityService.looksLikeUssd(text)
+            if (!looksUssd) continue
+
+            if (MyCashAccessibilityService.isCarrierFailureText(text)) {
+                session.resultMessage = MyCashAccessibilityService.summarize(text)
+                session.completed.complete(false)
+                runCatching { service.dismissDialogSafely(session) }
+                return false
+            }
+            if (MyCashAccessibilityService.isCarrierSuccessText(text)) {
+                session.resultMessage = MyCashAccessibilityService.summarize(text)
+                session.completed.complete(true)
+                runCatching { service.dismissDialogSafely(session) }
+                return true
+            }
+        }
+        return null
     }
 
     @SuppressLint("MissingPermission")
@@ -392,8 +477,6 @@ class UssdQueue(
     companion object {
         private const val TAG = "UssdQueue"
         private const val WAKELOCK_TAG = "mycash:ussd"
-        private const val TIMEOUT_MS = 35_000L
-        private const val POST_PIN_RESULT_TIMEOUT_MS = 20_000L
         private const val AUTO_RETRY_DELAY_MS = 10_000L
         private const val MAX_ATTEMPTS = 2
         private const val INTER_SEND_SETTLE_MS = 4_000L

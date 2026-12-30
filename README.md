@@ -56,10 +56,10 @@ Transaction statuses: `QUEUED`, `SENDING`, `SENT`, `UNCONFIRMED`, `FAILED`, `UNM
 
 - **Validation**: missing/invalid target number, missing channel PIN (Sahal PIN required for Sahal), missing `CALL_PHONE` permission, or an unavailable selected SIM fail cleanly before dialing with a clear note and notification.
 - **Auto-retry**: 35s timeout waiting for the PIN dialog or Send tap, a dialer launch error, or a temporarily unavailable SIM handle triggers **one automatic retry after 10 seconds**. Carrier rejections (wrong PIN, insufficient balance, invalid number) and failed manual submissions are **not** auto-retried, protecting the wallet from PIN lockouts and double sends.
-- **Carrier reply check**: after PIN submission the service handles confirmation prompts (`Reply 1`, `Dir 1`, `Geli 1`, `xaqiiji…1`) **before** checking success text, types `1` once, and then watches up to 20s for the final carrier reply. Confirm prompts are never treated as success or closed as results; bare `mahadsanid` ("thank you") or bare `confirmed` are not success patterns. Explicit success marks `SENT` ("Carrier confirmed…"); explicit failure marks `FAILED` with the carrier message; if the reply times out unread it is saved as **`UNCONFIRMED`** (never auto-retried, excluded from Today Sent totals, Retry available). Leftover dialogs are dismissed after every attempt.
+- **Carrier reply check**: after PIN submission the service handles confirmation prompts (`Reply 1`, `Dir 1`, `Geli 1`, `xaqiiji…1`) **before** checking success text, types `1` once, and then watches up to 45s for the final carrier reply (after a 35s wait for the PIN dialog). Confirm prompts are never treated as success or closed as results; bare `mahadsanid` ("thank you") or bare `confirmed` are not success patterns. Explicit success marks `SENT` ("Carrier confirmed…"); explicit failure marks `FAILED` with the carrier message; if the reply times out unread it is saved as **`UNCONFIRMED`** (never auto-retried, excluded from Today Sent totals, Retry available). Leftover dialogs are dismissed after every attempt.
 - **Queue recovery & atomic claims**: `QUEUED` rows are recovered from Room on startup, SMS, boot, and UI resume. Rows stuck in `SENDING` after a crash/restart are marked `FAILED` with a review note (never blindly auto-resent). `QUEUED → SENDING` and manual Retry claims are atomic SQL updates, and the queue loop survives per-item exceptions with a settle delay between sends.
 - **User recovery**: `Retry` on `FAILED`, `UNCONFIRMED`, `UNMATCHED`, or `PAUSED` transfers shows a double-transfer warning and only re-queues once; missing targets are re-resolved from the current customer record.
-- **Known limitations**: if the screen keyguard blocks the USSD prompt on some OEM builds, the attempt times out and retries once (keep battery optimization exemption enabled). The notification on/off switches in Settings are stored but not yet enforced.
+- **Known limitations**: if the screen keyguard blocks the USSD prompt on some OEM builds, the attempt times out and retries once (keep battery optimization exemption enabled). Notification on/off switches in Settings are enforced.
 
 ## Project layout
 - `data/` — `Entities.kt` (`CustomerEntity`, `TransactionEntity`), `Daos.kt`, `AppDatabase.kt` (Room v8: `3→4` adds `transactions.channel`, `4→5` rebuilds `customers` to two numbers, `5→6` adds `customers.payMode`, `6→7` drops `ignored_numbers`, `7→8` adds `customers.maxSendLimit`), `SettingsStore.kt`, `LocalBackup.kt`
@@ -76,6 +76,6 @@ Uses Kotlin `2.0.0` and KSP `2.0.0-1.0.22` (matching the local Gradle cache).
 
 ```powershell
 Set-Location C:\Users\dhom\Documents\projects\mycash-ussd
-& "C:\Users\dhom\.gradle-dl\gradle-8.7\bin\gradle.bat" testDebugUnitTest assembleDebug --offline
+.\gradlew testDebugUnitTest assembleDebug --offline
 ```
 # mycash-ussd

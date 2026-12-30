@@ -1,0 +1,12 @@
+.aider*
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+/captures/
+.externalNativeBuild/
+.cxx/
+local.properties
+local.properties

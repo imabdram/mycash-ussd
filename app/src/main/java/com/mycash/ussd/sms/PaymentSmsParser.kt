@@ -53,7 +53,11 @@ object PaymentSmsParser {
     private val myCashOutgoingPattern = Regex("""\bu\s*wareejisay\b""", RegexOption.IGNORE_CASE)
     private val myCashReceivedFromPattern = Regex("""(?:USD|\$)\s*([0-9]+(?:\.[0-9]+)?)\s+Received\s+from""", RegexOption.IGNORE_CASE)
     private val myCashAmountPattern = Regex("""(?:USD|\$)\s*([0-9]+(?:\.[0-9]+)?)\s+(?:ayaad\s+)?ka\s*heshay""", RegexOption.IGNORE_CASE)
-    private val myCashPhonePattern = Regex("""([+]?[0-9]{9,15})""")
+    private val myCashIdLabelRegex = Regex(
+        """\b(?:tix|txn|transaction(?:\s*id)?|order(?:\s*id)?|id)\s*[:#-]?\s*[a-z0-9-]+""",
+        RegexOption.IGNORE_CASE
+    )
+    private val myCashLocalPhoneRegex = Regex("""(?<!\d)([679]\d{8})(?!\d)""")
     private val myCashBalancePattern = balanceRegex
     // Carrier auto top-up confirmations appended to a real incoming payment SMS start at B1RTOP... / "You top-uped...".
     private val myCashTopUpStartPattern = Regex("""\bB1RTOP\d|\byou\s+top-?up\w*""", RegexOption.IGNORE_CASE)
@@ -82,9 +86,10 @@ object PaymentSmsParser {
                 upperSender.contains("MYCASH") || upperSender.contains("AMTEL") ||
                 trimmedBody.startsWith("-MYCASH", ignoreCase = true) ||
                 trimmedBody.startsWith("MYCASH-", ignoreCase = true) -> "MYCASH"
+            upperSender.contains("EVC") || upperBody.contains("EVCPLUS") ||
+                upperBody.contains("EVC PLUS") -> "EVCPLUS"
+            upperSender.contains("ZAAD") || upperBody.contains("ZAAD") -> "ZAAD"
             upperBody.contains("SAHAL") || upperSender.contains("SAHAL") -> "SAHAL"
-            upperBody.contains("EVCPLUS") || upperBody.contains("EVC PLUS") || upperSender.contains("EVC") -> "EVCPLUS"
-            upperBody.contains("ZAAD") || upperSender.contains("ZAAD") -> "ZAAD"
             else -> return null
         }
 
@@ -158,13 +163,14 @@ object PaymentSmsParser {
             ?: return null
         if (amount <= 0.0 || !amount.isFinite()) return null
 
-        val rawPhone = myCashPhonePattern.find(paymentPart)?.groupValues?.get(1)?.trim() ?: return null
+        val rawPhone = extractMyCashPayerPhone(paymentPart) ?: return null
         val normalizedPhone = PhoneNormalizer.normalize(rawPhone)
         if (normalizedPhone.length < 7) return null
 
         val balance = myCashBalancePattern.find(paymentPart)?.groupValues?.get(1)
             ?: balanceRegex.find(paymentPart)?.groupValues?.getOrNull(1)
-        val fingerprint = sha256("MYCASH|$normalizedPhone|$amount|${balance.orEmpty()}|${body.trim()}")
+        // Hash only the payment segment, not volatile appended top-up text.
+        val fingerprint = sha256("MYCASH|$normalizedPhone|$amount|${balance.orEmpty()}|$paymentPart")
 
         return ParsedPayment(
             provider = "MYCASH",
@@ -173,6 +179,33 @@ object PaymentSmsParser {
             balance = balance,
             fingerprint = fingerprint
         )
+    }
+
+    private fun extractMyCashPayerPhone(paymentPart: String): String? {
+        val marker = myCashIncomingPattern.find(paymentPart)
+        val searchArea = if (marker != null) {
+            paymentPart.substring(marker.range.last + 1)
+        } else {
+            paymentPart
+        }
+        val beforeStop = segmentStopRegex.find(searchArea)?.let {
+            searchArea.substring(0, it.range.first)
+        } ?: searchArea
+        val cleaned = myCashIdLabelRegex.replace(beforeStop, " ")
+
+        phoneInParensRegex.find(cleaned)?.groupValues?.getOrNull(1)
+            ?.takeIf { PhoneNormalizer.normalize(it).length >= 7 }
+            ?.let { return it }
+        fallbackPhoneRegex.find(cleaned)?.groupValues?.getOrNull(1)
+            ?.takeIf { PhoneNormalizer.normalize(it).length >= 7 }
+            ?.let { return it }
+        myCashLocalPhoneRegex.find(cleaned)?.groupValues?.getOrNull(1)
+            ?.takeIf { PhoneNormalizer.normalize(it).length >= 7 }
+            ?.let { return it }
+
+        val cleanedFull = myCashIdLabelRegex.replace(paymentPart, " ")
+        return fallbackPhoneRegex.find(cleanedFull)?.groupValues?.getOrNull(1)
+            ?: myCashLocalPhoneRegex.find(cleanedFull)?.groupValues?.getOrNull(1)
     }
 
     private fun sha256(input: String): String {

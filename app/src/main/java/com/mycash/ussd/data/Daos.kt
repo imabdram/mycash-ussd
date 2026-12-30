@@ -37,7 +37,7 @@ interface CustomerDao {
 
 @Dao
 interface TransactionDao {
-    @Query("SELECT * FROM transactions ORDER BY timestamp DESC LIMIT 200")
+    @Query("SELECT * FROM transactions ORDER BY timestamp DESC")
     fun observeRecent(): Flow<List<TransactionEntity>>
 
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
@@ -66,6 +66,15 @@ interface TransactionDao {
         targetNumber: String?,
         note: String
     ): Int
+
+    @Query(
+        """
+        UPDATE transactions
+        SET status = 'PAUSED', note = :note
+        WHERE id = :id AND status IN ('FAILED', 'UNMATCHED', 'PAUSED', 'UNCONFIRMED')
+        """
+    )
+    suspend fun pauseForReview(id: Long, note: String): Int
 
     @Query(
         """

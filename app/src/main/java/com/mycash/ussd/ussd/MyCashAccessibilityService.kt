@@ -1,7 +1,10 @@
 package com.mycash.ussd.ussd
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.os.Build
 import android.os.Bundle
+import android.telecom.TelecomManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -13,6 +16,23 @@ import android.view.accessibility.AccessibilityNodeInfo
  * - Stays active after PIN entry to handle "reply 1 to confirm" steps and read carrier success/error replies.
  */
 class MyCashAccessibilityService : AccessibilityService() {
+
+    private val deviceDialerPackages: Set<String> by lazy {
+        val found = mutableSetOf<String>()
+        runCatching {
+            val telecom = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            telecom?.defaultDialerPackage?.let { found.add(it.lowercase()) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                telecom?.systemDialerPackage?.let { found.add(it.lowercase()) }
+            }
+        }
+        found
+    }
+
+    fun isTrustedPackage(pkg: String?): Boolean {
+        val normalized = pkg?.trim()?.lowercase() ?: return false
+        return isPhonePackageName(normalized) || normalized in deviceDialerPackages
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -40,61 +60,41 @@ class MyCashAccessibilityService : AccessibilityService() {
     }
 
     private fun handleRoot(session: ActiveUssdSession, root: AccessibilityNodeInfo) {
-        if (!isPhonePackageName(root.packageName?.toString())) return
+        val pkg = root.packageName?.toString()
         val dialogText = collectText(root).trim()
         if (dialogText.isEmpty()) return
-        if (!belongsToSession(session.expectedCode, dialogText)) return
 
         val hasDialogControls = findEditableNode(root) != null ||
             findSendButton(root) != null ||
             findButtonByLabels(root, ABORT_LABEL_SETS) != null
+        val looksUssd = isPinPromptText(dialogText) ||
+            isCarrierFailureText(dialogText) ||
+            isCarrierSuccessText(dialogText) ||
+            isConfirmPromptText(dialogText) ||
+            dialogText.contains("ussd", ignoreCase = true) ||
+            dialogText.contains("*883", ignoreCase = true) ||
+            dialogText.contains("*884", ignoreCase = true) ||
+            dialogText.contains("*926", ignoreCase = true) ||
+            dialogText.contains("*928", ignoreCase = true)
 
-        // 1. Carrier rejection / failure: never type a PIN into error text, never auto-retry a rejected PIN.
-        if (isCarrierFailureText(dialogText) && (session.pinEntered || hasDialogControls)) {
-            session.resultMessage = summarizeDialog(dialogText)
-            session.completed.complete(false)
-            closeDialogWithButtons(root, RESULT_CLOSE_LABEL_SETS)
-            return
-        }
+        // Accept only trusted dialer/telecom/SystemUI packages. Arbitrary apps that print
+        // "USSD" or "Enter PIN" must never receive the saved wallet PIN.
+        val trustedWindow = isTrustedPackage(pkg)
+        if (!trustedWindow) return
+        if (!belongsToSession(session.expectedCode, dialogText, trustedWindow)) return
+        val editableNode = findEditableNode(root)
+        val isPinPrompt = isPinPromptText(dialogText)
+        val isExplicitReject = isExplicitRejectionText(dialogText)
 
-        // 2. Follow-up confirmation step ("Reply 1 to confirm" / "Dir 1 si aad u xaqiijiso") after PIN.
-        // Must run BEFORE carrier success: Somali prompts often end with "Mahadsanid" or mention "confirmed",
-        // and must never be closed with Cancel as if the money was already sent.
-        if (session.pinEntered && isConfirmPromptText(dialogText)) {
-            if (!session.confirmSent) {
-                val inputNode = findEditableNode(root)
-                if (inputNode != null && setNodeText(inputNode, "1")) {
-                    val sendNode = findSendButton(root)
-                    if (sendNode != null && clickNodeOrParent(sendNode)) {
-                        session.confirmSent = true
-                    }
-                }
-            }
-            // Stay in session and wait for the carrier's final result dialog after sending "1".
-            return
-        }
-
-        // 3. Carrier success confirmation (after PIN submission, not a PIN prompt, not a confirm prompt).
-        if (session.pinEntered &&
-            !isPinPromptText(dialogText) &&
-            !isConfirmPromptText(dialogText) &&
-            isCarrierSuccessText(dialogText)
-        ) {
-            session.resultMessage = summarizeDialog(dialogText)
-            session.completed.complete(true)
-            closeDialogWithButtons(root, RESULT_CLOSE_LABEL_SETS)
-            return
-        }
-
-        // 4. Initial PIN entry: only into verified PIN/password prompts, with rate limiting and attempt cap.
-        if (!session.pinEntered && isPinPromptText(dialogText)) {
+        // 1. PIN prompt comes BEFORE failure checks. Warning text such as
+        // "Wrong PIN will block your account" is part of a valid PIN prompt.
+        if (!session.pinEntered && editableNode != null && isPinPrompt && !isExplicitReject) {
             if (session.pinClickAttempts >= MAX_PIN_CLICK_ATTEMPTS) return
             val now = System.currentTimeMillis()
             if (now - session.lastPinAttemptAt < PIN_ATTEMPT_INTERVAL_MS) return
 
-            val inputNode = findEditableNode(root) ?: return
             session.lastPinAttemptAt = now
-            if (!setNodeText(inputNode, session.pin)) return
+            if (!setNodeText(editableNode, session.pin)) return
             session.pinTextEntered = true
 
             val sendNode = findSendButton(root)
@@ -109,27 +109,94 @@ class MyCashAccessibilityService : AccessibilityService() {
                 session.resultMessage = "Could not tap Send/OK on the USSD PIN dialog"
                 session.completed.complete(false)
             }
+            return
+        }
+
+        // 2. Carrier rejection / failure: never type a PIN into error text, never auto-retry a rejected PIN.
+        if (isCarrierFailureText(dialogText) &&
+            (session.pinEntered || session.pinTextEntered || editableNode == null || isExplicitReject)
+        ) {
+            session.resultMessage = summarizeDialog(dialogText)
+            session.completed.complete(false)
+            closeDialogWithButtons(root, RESULT_CLOSE_LABEL_SETS)
+            return
+        }
+
+        // 3. Follow-up confirmation step ("Reply 1 to confirm" / "Dir 1 si aad u xaqiijiso") after PIN.
+        // Must run BEFORE carrier success: Somali prompts often end with "Mahadsanid" or mention "confirmed",
+        // and must never be closed with Cancel as if the money was already sent.
+        if (session.pinEntered && isConfirmPromptText(dialogText)) {
+            if (!session.confirmSent) {
+                val inputNode = findEditableNode(root)
+                if (inputNode != null && setNodeText(inputNode, "1")) {
+                    val sendNode = findSendButton(root)
+                    if (sendNode != null && clickNodeOrParent(sendNode)) {
+                        session.confirmSent = true
+                        return
+                    }
+                }
+                // Some carriers show a confirm prompt with Yes/Haa/OK buttons (no text input).
+                val confirmButton = findButtonByLabels(root, SEND_LABEL_SETS)
+                if (confirmButton != null && clickNodeOrParent(confirmButton)) {
+                    session.confirmSent = true
+                    return
+                }
+            }
+            // Stay in session and wait for the carrier's final result dialog after sending "1".
+            return
+        }
+
+        // 4. Carrier success confirmation (after PIN submission, not a PIN prompt, not a confirm prompt).
+        if (session.pinEntered &&
+            !isPinPrompt &&
+            !isConfirmPromptText(dialogText) &&
+            isCarrierSuccessText(dialogText)
+        ) {
+            session.resultMessage = summarizeDialog(dialogText)
+            session.completed.complete(true)
+            closeDialogWithButtons(root, RESULT_CLOSE_LABEL_SETS)
+            return
         }
     }
 
-    /** Closes any remaining USSD PIN/result dialog after timeout or failure so it cannot block the next send. */
-    fun dismissDialogSafely() {
-        val expectedCode = UssdSessionHolder.active?.expectedCode
+    /**
+     * Closes any remaining USSD dialog after timeout or failure.
+     * For an active (not completed) session, clear typed PIN text and close only with
+     * Cancel/Close or Back. Never click OK/Done, because that can submit the PIN.
+     */
+    fun dismissDialogSafely(session: ActiveUssdSession? = UssdSessionHolder.active) {
+        val activeSession = session ?: return
+        val expectedCode = activeSession.expectedCode
+        val completed = activeSession.completed.isCompleted
         for (root in candidateRoots()) {
             runCatching {
-                if (!isPhonePackageName(root.packageName?.toString())) return@runCatching
                 val text = collectText(root).trim()
                 if (text.isEmpty()) return@runCatching
-                if (expectedCode != null && !belongsToSession(expectedCode, text)) return@runCatching
+                val trusted = isTrustedPackage(root.packageName?.toString())
+                if (!trusted) return@runCatching
+                if (!belongsToSession(expectedCode, text, trusted)) return@runCatching
                 val looksUssd = findEditableNode(root) != null ||
                     isPinPromptText(text) ||
                     isCarrierFailureText(text) ||
                     isCarrierSuccessText(text) ||
+                    isConfirmPromptText(text) ||
                     text.contains("ussd", ignoreCase = true) ||
-                    text.contains("*9") ||
-                    text.contains("*8")
-                if (looksUssd) {
-                    closeDialogWithButtons(root, ABORT_LABEL_SETS)
+                    text.contains("*883", ignoreCase = true) ||
+                    text.contains("*884", ignoreCase = true) ||
+                    text.contains("*926", ignoreCase = true) ||
+                    text.contains("*928", ignoreCase = true)
+                if (!looksUssd) return@runCatching
+                when {
+                    completed -> closeDialogWithButtons(root, RESULT_CLOSE_LABEL_SETS)
+                    else -> {
+                        if (activeSession.pinTextEntered) {
+                            findEditableNode(root)?.let { setNodeText(it, "") }
+                        }
+                        val cancel = findButtonByLabels(root, CANCEL_ONLY_LABEL_SETS)
+                        if (cancel == null || !clickNodeOrParent(cancel)) {
+                            performGlobalAction(GLOBAL_ACTION_BACK)
+                        }
+                    }
                 }
             }
         }
@@ -145,6 +212,17 @@ class MyCashAccessibilityService : AccessibilityService() {
             }
         }
         return result
+    }
+
+    /** Read-only snapshot for UssdQueue timeout recovery (no side effects). */
+    fun currentUssdRoots(): List<AccessibilityNodeInfo> = candidateRoots()
+
+    fun collectVisibleText(node: AccessibilityNodeInfo): String = collectText(node)
+
+    fun hasDialogControls(root: AccessibilityNodeInfo): Boolean {
+        return findEditableNode(root) != null ||
+            findSendButton(root) != null ||
+            findButtonByLabels(root, ABORT_LABEL_SETS) != null
     }
 
     private fun closeDialogWithButtons(root: AccessibilityNodeInfo, labelSets: List<Set<String>>) {
@@ -247,14 +325,16 @@ class MyCashAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private fun summarizeDialog(text: String): String {
-        return text.replace(Regex("\\s+"), " ").trim().take(MAX_SUMMARY_CHARS)
-    }
+    private fun summarizeDialog(text: String): String = summarize(text)
 
     companion object {
         @Volatile
         var instance: MyCashAccessibilityService? = null
             private set
+
+        fun summarize(text: String): String {
+            return text.replace(Regex("\\s+"), " ").trim().take(MAX_SUMMARY_CHARS)
+        }
 
         private const val MAX_PIN_CLICK_ATTEMPTS = 4
         private const val PIN_ATTEMPT_INTERVAL_MS = 1_000L
@@ -268,10 +348,11 @@ class MyCashAccessibilityService : AccessibilityService() {
             setOf("ok", "done", "close", "dismiss", "waa yahay", "haa", "accept"),
             setOf("cancel")
         )
-        private val ABORT_LABEL_SETS = listOf(
-            setOf("cancel", "close", "dismiss", "close window"),
-            setOf("ok", "done")
+        // Abort/cleanup labels never include OK/Done: OK may submit a typed PIN.
+        private val CANCEL_ONLY_LABEL_SETS = listOf(
+            setOf("cancel", "close", "dismiss", "close window")
         )
+        private val ABORT_LABEL_SETS = CANCEL_ONLY_LABEL_SETS
 
         // Word-boundary PIN/password match — never matches "Enter amount", "Enter mobile", etc.
         private val PIN_PROMPT_REGEX = Regex(
@@ -279,11 +360,17 @@ class MyCashAccessibilityService : AccessibilityService() {
             option = RegexOption.IGNORE_CASE
         )
         private val CARRIER_FAILURE_REGEX = Regex(
-            pattern = """wrong\s+pin|invalid\s+pin|incorrect\s+pin|pin\s+(?:is\s+)?(?:incorrect|wrong|invalid)|invalid\s+password|wrong\s+password|insufficient|not\s+enough|low\s+balance|balance\s+is\s+low|\bfailed\b|\bfailure\b|unsuccessful|not\s+successful|\brejected\b|\bdeclined\b|\berror\b|\binvalid\b|\bkhalad\w*\b|guul\s*darro|\bblocked\b|\blocked\b|limit\s+exceeded|exceed\w*\s+(?:your\s+)?limit|service\s+unavailable|try\s+again\s+later|unable\s+to\s+(?:complete|process|send)|timed\s+out|\bcancelled\b|\bcanceled\b""",
+            pattern = """wrong\s+pin|invalid\s+pin|incorrect\s+pin|pin\s+(?:is\s+)?(?:incorrect|wrong|invalid)|invalid\s+password|wrong\s+password|insufficient|not\s+enough|low\s+balance|balance\s+is\s+low|\bfailed\b|\bfailure\b|unsuccessful|not\s+successful|\brejected\b|\bdeclined\b|\berror\b|\binvalid\b|\bkhalad\w*\b|guul\s*darro|\bblocked\b|\blocked\b|limit\s+exceeded|exceed\w*\s+(?:your\s+)?limit|service\s+unavailable|try\s+again\s+later|unable\s+to\s+(?:complete|process|send)|timed\s+out|\bcancelled\b|\bcanceled\b|lama\s+fulin|laguma\s+guuleysan|aan\s+ku\s+filnayn|khaldan|qalad|diidnay|waa\s+la\s+diiday""",
             option = RegexOption.IGNORE_CASE
         )
         private val CARRIER_SUCCESS_REGEX = Regex(
-            pattern = """\bsuccess(?:ful|fully)?\b|\bcompleted\b|\b(?:payment|transfer|transaction)\s+confirmed\b|has\s+been\s+sent|you\s+(?:have\s+)?sent|\bsent\s+to\b|\b(?:la|waa\s+la|waad|u)\s+diray\b|\bguul\s+ayaa\b|\bguul\b|\bloo\s+wareejiyay\b|\bloo\s+diray\b|\bwaa\s+loo\b|\bu\s+dirtay\b|\bu\s+wareejisay\b""",
+            pattern = """\bsuccess(?:ful|fully)?\b|\bcompleted\b|\b(?:payment|transfer|transaction)\s+confirmed\b|has\s+been\s+sent|you\s+(?:have\s+)?sent|\bsent\s+to\b|\b(?:la|waa\s+la|waad|u)\s+diray\b|\bguul\s+ayaa\b|\bguul\b|\bloo\s+wareejiyay\b|\bloo\s+diray\b|\bwaa\s+loo\b|\bu\s+dirtay\b|\bu\s+wareejisay\b|waad\s+u\s+dirtay|waad\s+u\s+wareejisay|lacagta\s+waa\s+la\s+diray|dhaqdhaqaaqa\s+waa\s+la\s+fuliyay""",
+            option = RegexOption.IGNORE_CASE
+        )
+        // Explicit carrier rejection only. Warning text like "Wrong PIN will block your account"
+        // does not match this, so the PIN prompt is handled first.
+        private val EXPLICIT_REJECTION_REGEX = Regex(
+            pattern = """\b(?:wrong|invalid|incorrect)\s+pin\s*(?:[.!]|$|(?:please\s+)?try\s+again|(?:is\s+)?(?:wrong|invalid|incorrect|failed|rejected))|\bpin\s+(?:is\s+)?(?:wrong|incorrect|invalid|blocked)\b|\b(?:wrong|invalid)\s+password\b|\binsufficient\s+(?:balance|funds)\b|\bnot\s+enough\b|\b(?:transaction|payment|transfer)\s+(?:failed|unsuccessful|rejected|declined)\b|\bservice\s+unavailable\b""",
             option = RegexOption.IGNORE_CASE
         )
         private val CONFIRM_PROMPT_REGEX = Regex(
@@ -295,21 +382,51 @@ class MyCashAccessibilityService : AccessibilityService() {
 
         fun isCarrierFailureText(text: String): Boolean = CARRIER_FAILURE_REGEX.containsMatchIn(text)
 
+        fun isExplicitRejectionText(text: String): Boolean = EXPLICIT_REJECTION_REGEX.containsMatchIn(text)
+
         fun isCarrierSuccessText(text: String): Boolean = CARRIER_SUCCESS_REGEX.containsMatchIn(text)
 
         fun isConfirmPromptText(text: String): Boolean = CONFIRM_PROMPT_REGEX.containsMatchIn(text)
 
+        fun looksLikeUssd(text: String): Boolean {
+            return isPinPromptText(text) ||
+                isCarrierFailureText(text) ||
+                isCarrierSuccessText(text) ||
+                isConfirmPromptText(text) ||
+                text.contains("ussd", ignoreCase = true) ||
+                text.contains("*883", ignoreCase = true) ||
+                text.contains("*884", ignoreCase = true) ||
+                text.contains("*926", ignoreCase = true) ||
+                text.contains("*928", ignoreCase = true)
+        }
+
+        // Exact allow-list only. Substring matching lets a package like com.evil.phone pass.
+        private val TRUSTED_DIALER_PACKAGES = setOf(
+            "android",
+            "com.android.phone",
+            "com.android.server.telecom",
+            "com.android.systemui",
+            "com.android.dialer",
+            "com.android.incallui",
+            "com.google.android.dialer",
+            "com.samsung.android.dialer",
+            "com.samsung.android.incallui",
+            "com.samsung.android.telephony",
+            "com.transsion.telephony",
+            "com.transsion.dialer",
+            "com.mediatek.telephony",
+            "com.mediatek.dialer",
+            "com.huawei.android.dialer",
+            "com.huawei.phone",
+            "com.oneplus.dialer",
+            "com.oplus.dialer",
+            "com.coloros.dialer",
+            "com.miui.securitycenter"
+        )
+
         fun isPhonePackageName(pkg: String?): Boolean {
             val p = pkg?.trim()?.lowercase() ?: return false
-            if (p.isEmpty()) return false
-            if (p == "android") return true
-            return p.contains("phone") ||
-                p.contains("telecom") ||
-                p.contains("telephony") ||
-                p.contains("dialer") ||
-                p.contains("incallui") ||
-                p.contains("incall") ||
-                p.contains("systemui")
+            return p in TRUSTED_DIALER_PACKAGES
         }
 
         private val USSD_CODE_REGEX = Regex("""\*\d[\d*]*#""")
@@ -319,10 +436,14 @@ class MyCashAccessibilityService : AccessibilityService() {
          * If the USSD window prints a full code, make sure it belongs to our money-send service
          * (e.g. *883* / *926*), not an unrelated user-dialed menu like *121#.
          */
-        fun belongsToSession(expectedCode: String, dialogText: String): Boolean {
+        fun belongsToSession(
+            expectedCode: String,
+            dialogText: String,
+            trustedDialer: Boolean = true
+        ): Boolean {
             val foundCodes = USSD_CODE_REGEX.findAll(dialogText).map { it.value }.toList()
-            if (foundCodes.isEmpty()) return true
             val prefix = USSD_SERVICE_PREFIX_REGEX.find(expectedCode)?.value ?: return true
+            if (foundCodes.isEmpty()) return trustedDialer
             return foundCodes.any { it.startsWith(prefix) }
         }
 

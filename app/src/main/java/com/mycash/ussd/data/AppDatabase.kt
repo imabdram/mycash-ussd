@@ -10,13 +10,28 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [CustomerEntity::class, TransactionEntity::class],
     version = 8,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun customerDao(): CustomerDao
     abstract fun transactionDao(): TransactionDao
 
     companion object {
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val columns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(transactions)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) columns.add(cursor.getString(nameIndex))
+                    }
+                }
+                if ("channel" !in columns) {
+                    db.execSQL("ALTER TABLE transactions ADD COLUMN channel TEXT NOT NULL DEFAULT 'MYCASH'")
+                }
+            }
+        }
+
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE transactions ADD COLUMN channel TEXT NOT NULL DEFAULT 'MYCASH'")
@@ -37,12 +52,26 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     """.trimIndent()
                 )
+                // Normalize old +252 / 00252 / 0 prefixes while copying the numbers.
+                fun norm(expr: String): String {
+                    val digits = "replace(replace(replace(($expr), '+', ''), ' ', ''), '-', '')"
+                    return """
+                        CASE
+                            WHEN $digits LIKE '00252%' AND length($digits) > 11 THEN substr($digits, 6)
+                            WHEN $digits LIKE '252%' AND length($digits) > 9 THEN substr($digits, 4)
+                            WHEN $digits LIKE '0%' AND length($digits) > 8 THEN substr($digits, 2)
+                            ELSE $digits
+                        END
+                    """.trimIndent()
+                }
+                val rawMycash = "CASE WHEN amtelNumber IS NULL OR amtelNumber = '' THEN receivingNumber ELSE amtelNumber END"
+                val rawSahal = "COALESCE(NULLIF(sahalNumber, ''), receivingNumber, '')"
                 db.execSQL(
                     """
                     INSERT INTO customers_new (id, name, mycashNumber, sahalNumber, isEnabled, createdAt)
                     SELECT id, name,
-                        CASE WHEN amtelNumber IS NULL OR amtelNumber = '' THEN receivingNumber ELSE amtelNumber END,
-                        COALESCE(NULLIF(sahalNumber, ''), receivingNumber, ''),
+                        ${norm(rawMycash)},
+                        ${norm(rawSahal)},
                         isEnabled, createdAt
                     FROM customers
                     """.trimIndent()
@@ -74,8 +103,16 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "mycash_ussd.db")
-                .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
-                .fallbackToDestructiveMigration()
+                .addMigrations(
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                    MIGRATION_6_7,
+                    MIGRATION_7_8
+                )
+                // Never wipe user data on a normal upgrade. Only a downgrade may reset the DB.
+                .fallbackToDestructiveMigrationOnDowngrade()
                 .build()
     }
 }
