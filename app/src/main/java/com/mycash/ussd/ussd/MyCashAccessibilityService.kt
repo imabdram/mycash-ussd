@@ -1,23 +1,30 @@
 package com.mycash.ussd.ussd
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
+import android.util.Log
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
+import android.os.PowerManager
 import android.os.Bundle
 import android.telecom.TelecomManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
-/**
- * Watches carrier USSD windows during an active [UssdSessionHolder.active] session.
- * - Only touches phone/dialer/telecom/system-UI windows (never another app's dialog).
- * - Types the session PIN only into genuine PIN/password prompts, once per session.
- * - Clicks a verified clickable Send/OK button (or its clickable parent).
- * - Stays active after PIN entry to handle "reply 1 to confirm" steps and read carrier success/error replies.
- */
+    /**
+     * Watches carrier USSD windows during an active [UssdSessionHolder.active] session.
+     * - Only touches phone/dialer/telecom/system-UI windows (never another app's dialog).
+     * - Types the session PIN only into genuine PIN/password prompts, once per session.
+     * - Clicks a verified clickable Send/OK button (or its clickable parent).
+     * - Stays active after PIN entry to handle "reply 1 to confirm" steps and read carrier success/error replies.
+     */
 class MyCashAccessibilityService : AccessibilityService() {
 
     private val deviceDialerPackages: Set<String> by lazy {
+
         val found = mutableSetOf<String>()
         runCatching {
             val telecom = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
@@ -29,27 +36,83 @@ class MyCashAccessibilityService : AccessibilityService() {
         found
     }
 
+    private val homePackages: Set<String> by lazy {
+        val found = mutableSetOf<String>()
+        runCatching {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            @Suppress("DEPRECATION")
+            packageManager.queryIntentActivities(intent, 0).forEach {
+                it.activityInfo?.packageName?.lowercase()?.let(found::add)
+            }
+            packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName?.lowercase()?.let(found::add)
+        }
+        found
+    }
+
+    /** Package of an app in front that can hide the USSD dialog (e.g. Camera), or null when phone/dialer/home/this app is in front. */
+    fun blockingForegroundPackage(): String? {
+        if (isActuallyScreenLocked()) return null
+        val pkg = rootInActiveWindow?.packageName?.toString()?.lowercase() ?: return null
+        // Our own app is never a blocker. During a manual send the app is in front, and
+        // pressing Home here would push the user out of the app (looks like a crash).
+        if (pkg == packageName.lowercase()) return null
+        if (isTrustedPackage(pkg) || pkg in homePackages) return null
+        return pkg
+    }
+
+    /** Leaves the blocking app without touching any of its controls. */
+    fun goHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
+
     fun isTrustedPackage(pkg: String?): Boolean {
         val normalized = pkg?.trim()?.lowercase() ?: return false
         return isPhonePackageName(normalized) || normalized in deviceDialerPackages
     }
 
+    /** USSD code of a failed session whose dialog could not be closed because the phone was locked. */
+    @Volatile
+    private var pendingDismissCode: String? = null
+
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            runCatching { dismissPendingStaleDialog() }
+            // Send any transactions that were queued while the screen was locked.
+            runCatching { (context?.applicationContext as? com.mycash.ussd.MyCashApp)?.queue?.recoverQueued() }
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            registerReceiver(unlockReceiver, filter)
+        }
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(unlockReceiver) }
         if (instance === this) instance = null
         super.onDestroy()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val session = UssdSessionHolder.active ?: return
+        val session = UssdSessionHolder.active
+        if (session == null) {
+            if (pendingDismissCode != null) runCatching { dismissPendingStaleDialog() }
+            return
+        }
+        pendingDismissCode = null
         if (session.completed.isCompleted) return
         if (System.currentTimeMillis() - session.createdAt > ActiveUssdSession.SESSION_MAX_AGE_MS) return
+        // Never read the lock screen. Its notifications can contain words like "failed" and would be mistaken for a carrier reply.
+        if (isScreenLocked()) return
 
-        for (root in candidateRoots()) {
+        val roots = candidateRoots()
+        Log.d("MyCashAccessibility", "event: roots=${roots.size} locked=${isActuallyScreenLocked()} allow=${settings.isAllowSendWhileLocked()}")
+        for (root in roots) {
             if (session.completed.isCompleted) break
             runCatching { handleRoot(session, root) }
         }
@@ -60,9 +123,11 @@ class MyCashAccessibilityService : AccessibilityService() {
     }
 
     private fun handleRoot(session: ActiveUssdSession, root: AccessibilityNodeInfo) {
+        if (isScreenLocked()) return
         val pkg = root.packageName?.toString()
         val dialogText = collectText(root).trim()
         if (dialogText.isEmpty()) return
+        Log.d("MyCashAccessibility", "handleRoot pkg=$pkg trusted=${isTrustedPackage(pkg)} pinPrompt=${isPinPromptText(dialogText)} text=${dialogText.take(80)}")
 
         val hasDialogControls = findEditableNode(root) != null ||
             findSendButton(root) != null ||
@@ -77,9 +142,23 @@ class MyCashAccessibilityService : AccessibilityService() {
             dialogText.contains("*926", ignoreCase = true) ||
             dialogText.contains("*928", ignoreCase = true)
 
+        // When the screen is physically locked, never read arbitrary text from the lock screen.
+        // Only process genuine USSD dialogs; the lock screen can contain words like "failed"
+        // that would be mistaken for a carrier reply.
+        if (isActuallyScreenLocked() && !looksUssd) return
+
         // Accept only trusted dialer/telecom/SystemUI packages. Arbitrary apps that print
         // "USSD" or "Enter PIN" must never receive the saved wallet PIN.
-        val trustedWindow = isTrustedPackage(pkg)
+        var trustedWindow = isTrustedPackage(pkg)
+        // When the user opted in to send while locked, the USSD dialog may be hosted by a
+        // package that is not on the trusted list on the lock screen. Accept it only when the
+        // window clearly is a USSD PIN prompt, so a random app still cannot receive the PIN.
+        if (!trustedWindow && settings.isAllowSendWhileLocked() && isActuallyScreenLocked() &&
+            isPinPromptText(dialogText)
+        ) {
+            trustedWindow = true
+            Log.d("MyCashAccessibility", "Locked send: accepting non-trusted host package $pkg for PIN prompt")
+        }
         if (!trustedWindow) return
         if (!belongsToSession(session.expectedCode, dialogText, trustedWindow)) return
         val editableNode = findEditableNode(root)
@@ -89,6 +168,20 @@ class MyCashAccessibilityService : AccessibilityService() {
         // 1. PIN prompt comes BEFORE failure checks. Warning text such as
         // "Wrong PIN will block your account" is part of a valid PIN prompt.
         if (!session.pinEntered && editableNode != null && isPinPrompt && !isExplicitReject) {
+            // Wake the screen if it is physically locked and the user opted in to send while locked.
+            if (isActuallyScreenLocked() && settings.isAllowSendWhileLocked()) {
+                runCatching {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    if (pm?.isInteractive == false) {
+                        val wl = pm.newWakeLock(
+                            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                            "MyCashAccessibility::screen"
+                        )
+                        wl.setReferenceCounted(false)
+                        wl.acquire(10_000L)
+                    }
+                }
+            }
             if (session.pinClickAttempts >= MAX_PIN_CLICK_ATTEMPTS) return
             val now = System.currentTimeMillis()
             if (now - session.lastPinAttemptAt < PIN_ATTEMPT_INTERVAL_MS) return
@@ -166,6 +259,10 @@ class MyCashAccessibilityService : AccessibilityService() {
      */
     fun dismissDialogSafely(session: ActiveUssdSession? = UssdSessionHolder.active) {
         val activeSession = session ?: return
+        if (isActuallyScreenLocked()) {
+            pendingDismissCode = activeSession.expectedCode
+            return
+        }
         val expectedCode = activeSession.expectedCode
         val completed = activeSession.completed.isCompleted
         for (root in candidateRoots()) {
@@ -202,6 +299,33 @@ class MyCashAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * After unlock, close a stale USSD dialog left by a session that failed while the phone was locked.
+     * Runs only when no payment is active. Clears typed text and closes only with Cancel or Back;
+     * never clicks OK/Done, because that can submit a PIN.
+     */
+    private fun dismissPendingStaleDialog() {
+        val code = pendingDismissCode ?: return
+        if (isActuallyScreenLocked()) return
+        if (UssdSessionHolder.active != null) return
+        for (root in candidateRoots()) {
+            runCatching {
+                val pkg = root.packageName?.toString()
+                if (!isTrustedPackage(pkg)) return@runCatching
+                val text = collectText(root).trim()
+                if (text.isEmpty()) return@runCatching
+                if (!belongsToSession(code, text, true)) return@runCatching
+                if (!looksLikeUssd(text) && findEditableNode(root) == null) return@runCatching
+                findEditableNode(root)?.let { setNodeText(it, "") }
+                val cancel = findButtonByLabels(root, CANCEL_ONLY_LABEL_SETS)
+                if (cancel == null || !clickNodeOrParent(cancel)) {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                }
+            }
+        }
+        pendingDismissCode = null
+    }
+
     private fun candidateRoots(): List<AccessibilityNodeInfo> {
         val result = mutableListOf<AccessibilityNodeInfo>()
         rootInActiveWindow?.let { result.add(it) }
@@ -212,6 +336,21 @@ class MyCashAccessibilityService : AccessibilityService() {
             }
         }
         return result
+    }
+
+    private val settings by lazy { com.mycash.ussd.data.SettingsStore(applicationContext) }
+
+    /** True when the lock screen (keyguard) is showing, ignoring the "send while locked" setting. */
+    fun isActuallyScreenLocked(): Boolean {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
+        return km.isKeyguardLocked ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && km.isDeviceLocked)
+    }
+
+    /** True when the lock screen (keyguard) is showing. The service ignores all windows while locked, unless the user enabled "send while locked". */
+    fun isScreenLocked(): Boolean {
+        if (settings.isAllowSendWhileLocked()) return false
+        return isActuallyScreenLocked()
     }
 
     /** Read-only snapshot for UssdQueue timeout recovery (no side effects). */

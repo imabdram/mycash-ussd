@@ -43,6 +43,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): TransactionEntity?
 
+    @Query("SELECT * FROM transactions WHERE status IN ('SENDING', 'UNCONFIRMED') AND timestamp >= :since ORDER BY timestamp DESC")
+    suspend fun getRecentPending(since: Long): List<TransactionEntity>
+
     @Query("SELECT id FROM transactions WHERE status = 'QUEUED' ORDER BY timestamp ASC")
     suspend fun getQueuedIds(): List<Long>
 

@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.app.KeyguardManager
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
@@ -91,6 +93,21 @@ class UssdQueue(
                     }
                 } finally {
                     inFlight.remove(txId)
+                    // Seamless unlock: if a locked attempt reverted the row to QUEUED (or the phone was
+                    // locked before dialing), re-enqueue it here so it is sent automatically once the
+                    // screen is unlocked — even if the unlock receiver already fired while the row was
+                    // still in-flight and skipped it. Skip while locked to avoid a busy loop.
+                    runCatching {
+                        val status = transactionDao.getById(txId)?.status
+                        val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                        val locked = keyguardManager != null && (
+                            keyguardManager.isKeyguardLocked ||
+                                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && keyguardManager.isDeviceLocked)
+                            )
+                        if (status == "QUEUED" && !locked) {
+                            enqueue(txId)
+                        }
+                    }
                 }
                 // Let the modem close the previous USSD session before dialing the next code.
                 delay(INTER_SEND_SETTLE_MS)
@@ -164,6 +181,19 @@ class UssdQueue(
             return
         }
 
+        // Android blocks USSD while the screen is locked. Keep the transaction QUEUED and
+        // let it be sent automatically once the screen is unlocked (see unlock receivers).
+        val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        fun isScreenLockedNow(): Boolean = keyguardManager != null && (
+            keyguardManager.isKeyguardLocked ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && keyguardManager.isDeviceLocked)
+            )
+        if (!settings.isAllowSendWhileLocked() && isScreenLockedNow()) {
+            // Leave status as QUEUED so it is picked up again after unlock.
+            transactionDao.updateStatus(txId, "QUEUED", "Queued — will send when screen is unlocked")
+            return
+        }
+
         val code = buildUssdCode(tx.channel, target, tx.amount)
         val simSlot = if (isSahalSend) settings.getGolisSimSlot() else settings.getSelectedSimSlot()
 
@@ -209,6 +239,13 @@ class UssdQueue(
                             settings
                         )
                     }
+                    return
+                }
+
+                is AttemptResult.Locked -> {
+                    // Screen is locked: Android blocks USSD. Keep the row QUEUED so it is sent
+                    // automatically once the screen is unlocked (see unlock receivers).
+                    transactionDao.updateStatus(txId, "QUEUED", result.message)
                     return
                 }
 
@@ -280,6 +317,19 @@ class UssdQueue(
                 canAutoRetry = true
             )
 
+        val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        fun isScreenLocked(): Boolean = keyguard != null && (
+            keyguard.isKeyguardLocked ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && keyguard.isDeviceLocked)
+            )
+        if (!settings.isAllowSendWhileLocked() && isScreenLocked()) {
+            // Keep the row QUEUED (process() reverts SENDING -> QUEUED) so it is sent
+            // automatically once the screen is unlocked.
+            return AttemptResult.Locked(
+                message = "Phone is locked — queued, will send when unlocked"
+            )
+        }
+
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         var partialLock: PowerManager.WakeLock? = null
         var screenLock: PowerManager.WakeLock? = null
@@ -311,6 +361,30 @@ class UssdQueue(
                 delay(800)
             }
 
+            // The wake lock lights the screen but does not dismiss a secure lock screen.
+            // If the phone locked while we waited, do not dial: the PIN dialog would stay hidden.
+            if (!settings.isAllowSendWhileLocked() && isScreenLocked()) {
+                return AttemptResult.Locked(
+                    message = "Phone is locked — queued, will send when unlocked"
+                )
+            }
+
+            // Another app (for example the Camera) in front can hide the USSD PIN dialog.
+            // Press Home once, then dial only if no other app is still in front.
+            val service = MyCashAccessibilityService.instance
+            val blockingApp = runCatching { service?.blockingForegroundPackage() }.getOrNull()
+            if (blockingApp != null) {
+                runCatching { service?.goHome() }
+                delay(1_000)
+                val stillBlocking = runCatching { service?.blockingForegroundPackage() }.getOrNull()
+                if (stillBlocking != null) {
+                    return AttemptResult.Failed(
+                        message = "Another app is open ($stillBlocking) — close it and tap Retry",
+                        canAutoRetry = false
+                    )
+                }
+            }
+
             UssdSessionHolder.active = session
 
             try {
@@ -322,11 +396,21 @@ class UssdQueue(
                 )
             }
 
+            var lockedDuringWait = false
             val pinPhaseDone = withTimeoutOrNull(UssdTimeouts.PIN_WAIT_MS) {
                 while (!session.pinEntered && !session.completed.isCompleted) {
+                    if (!settings.isAllowSendWhileLocked() && isScreenLocked()) {
+                        lockedDuringWait = true
+                        break
+                    }
                     delay(200)
                 }
                 true
+            }
+            if (lockedDuringWait) {
+                return AttemptResult.Locked(
+                    message = "Phone is locked — queued, will send when unlocked"
+                )
             }
             if (pinPhaseDone == null) {
                 val msg = if (session.pinTextEntered) {
@@ -346,9 +430,32 @@ class UssdQueue(
             // PIN was submitted via Send: stay in session and watch carrier reply instead of marking SENT instantly.
             val confirmed = withTimeoutOrNull(UssdTimeouts.RESULT_WAIT_MS) {
                 while (!session.completed.isCompleted) {
+                    // A carrier SMS receipt may have resolved this transaction while the USSD reply window was missed.
+                    val dbStatus = runCatching { transactionDao.getById(txId)?.status }.getOrNull()
+                    if (dbStatus == "SENT") {
+                        session.resultMessage = session.resultMessage ?: "Carrier confirmed via SMS receipt"
+                        session.completed.complete(true)
+                        break
+                    }
+                    if (dbStatus == "FAILED") {
+                        session.resultMessage = session.resultMessage ?: "Carrier rejected via SMS receipt"
+                        session.completed.complete(false)
+                        break
+                    }
                     delay(200)
                 }
-                session.completed.await()
+                if (session.completed.isCompleted) session.completed.await() else null
+            }
+            // If a receipt SMS already resolved the transaction, do not overwrite it.
+            val currentStatus = runCatching { transactionDao.getById(txId)?.status }.getOrNull()
+            if (currentStatus == "SENT") {
+                return AttemptResult.Submitted(message = runCatching { transactionDao.getById(txId)?.note }.getOrNull() ?: session.resultMessage)
+            }
+            if (currentStatus == "FAILED" && confirmed != true) {
+                return AttemptResult.Failed(
+                    message = runCatching { transactionDao.getById(txId)?.note }.getOrNull() ?: session.resultMessage ?: "Carrier rejected or cancelled the USSD request",
+                    canAutoRetry = false
+                )
             }
             return when (confirmed) {
                 true -> AttemptResult.Submitted(message = session.resultMessage)
@@ -365,9 +472,20 @@ class UssdQueue(
                             message = session.resultMessage ?: "Carrier rejected or cancelled the USSD request",
                             canAutoRetry = false
                         )
-                        null -> AttemptResult.Unconfirmed(
-                            "PIN submitted for $code but carrier reply was not read in time. Check wallet balance/SMS before retrying."
-                        )
+                        null -> {
+                            // Final check: a receipt SMS may have arrived during the last-chance scan.
+                            val finalStatus = runCatching { transactionDao.getById(txId)?.status }.getOrNull()
+                            when (finalStatus) {
+                                "SENT" -> AttemptResult.Submitted(message = runCatching { transactionDao.getById(txId)?.note }.getOrNull() ?: session.resultMessage)
+                                "FAILED" -> AttemptResult.Failed(
+                                    message = runCatching { transactionDao.getById(txId)?.note }.getOrNull() ?: session.resultMessage ?: "Carrier rejected or cancelled the USSD request",
+                                    canAutoRetry = false
+                                )
+                                else -> AttemptResult.Unconfirmed(
+                                    "PIN submitted for $code but carrier reply was not read in time. Check wallet balance/SMS before retrying."
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -408,6 +526,7 @@ class UssdQueue(
     private fun scanFinalResultNow(session: ActiveUssdSession): Boolean? {
         if (session.completed.isCompleted) return runCatching { session.completed.getCompleted() }.getOrNull()
         val service = MyCashAccessibilityService.instance ?: return null
+        if (service.isActuallyScreenLocked()) return null
         for (root in service.currentUssdRoots()) {
             val pkg = runCatching { root.packageName?.toString() }.getOrNull()
             val text = runCatching { service.collectVisibleText(root) }.getOrNull().orEmpty().trim()
@@ -472,6 +591,7 @@ class UssdQueue(
         data class Submitted(val message: String?) : AttemptResult()
         data class Unconfirmed(val message: String) : AttemptResult()
         data class Failed(val message: String, val canAutoRetry: Boolean) : AttemptResult()
+        data class Locked(val message: String) : AttemptResult()
     }
 
     companion object {

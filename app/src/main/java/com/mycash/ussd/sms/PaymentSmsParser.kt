@@ -62,6 +62,9 @@ object PaymentSmsParser {
     // Carrier auto top-up confirmations appended to a real incoming payment SMS start at B1RTOP... / "You top-uped...".
     private val myCashTopUpStartPattern = Regex("""\bB1RTOP\d|\byou\s+top-?up\w*""", RegexOption.IGNORE_CASE)
 
+    /** Exposes the outgoing-transfer phrase matcher so receipt SMS can be detected. */
+    fun outgoingPatternPublic(): Regex = outgoingPattern
+
     /**
      * Strict sender allow-list check: sender ID/number must match one of [allowedSenders] exactly
      * (case-insensitive, ignoring surrounding whitespace). Never bypassed by SMS body text.
@@ -81,15 +84,32 @@ object PaymentSmsParser {
         val upperBody = trimmedBody.uppercase()
         val upperSender = sender.trim().uppercase()
         val configuredMyCash = myCashSender.trim().uppercase()
+        // Provider is determined by an explicit bracketed tag (e.g. [SAHAL], [EVCPlus]) or sender
+        // identity first, so a delivery rail mentioned in "via ..." text never overrides the real
+        // provider. Body keywords are only a fallback and are checked in a safe order.
+        val bracketTag = Regex("""\[\s*([A-Za-z]+)\s*]""").find(trimmedBody)?.groupValues?.getOrNull(1)?.uppercase()
+        val providerFromBracket = when (bracketTag) {
+            "MYCASH", "AMTEL" -> "MYCASH"
+            "EVC", "EVCPLUS" -> "EVCPLUS"
+            "ZAAD" -> "ZAAD"
+            "SAHAL" -> "SAHAL"
+            else -> null
+        }
         val provider = when {
+            providerFromBracket != null -> providerFromBracket
             (configuredMyCash.length >= 3 && upperSender.contains(configuredMyCash)) ||
                 upperSender.contains("MYCASH") || upperSender.contains("AMTEL") ||
                 trimmedBody.startsWith("-MYCASH", ignoreCase = true) ||
-                trimmedBody.startsWith("MYCASH-", ignoreCase = true) -> "MYCASH"
+                trimmedBody.startsWith("MYCASH-", ignoreCase = true) ||
+                trimmedBody.startsWith("MYCASH ", ignoreCase = true) -> "MYCASH"
             upperSender.contains("EVC") || upperBody.contains("EVCPLUS") ||
-                upperBody.contains("EVC PLUS") -> "EVCPLUS"
-            upperSender.contains("ZAAD") || upperBody.contains("ZAAD") -> "ZAAD"
+                upperBody.contains("EVC PLUS") ||
+                trimmedBody.startsWith("-EVCPLUS", ignoreCase = true) ||
+                trimmedBody.startsWith("EVCPLUS-", ignoreCase = true) ||
+                trimmedBody.startsWith("EVCPLUS ", ignoreCase = true) -> "EVCPLUS"
+            upperSender.contains("ZAAD") -> "ZAAD"
             upperBody.contains("SAHAL") || upperSender.contains("SAHAL") -> "SAHAL"
+            upperBody.contains("ZAAD") -> "ZAAD"
             else -> return null
         }
 

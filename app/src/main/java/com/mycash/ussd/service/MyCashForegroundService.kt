@@ -4,17 +4,41 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.mycash.ussd.MainActivity
+import com.mycash.ussd.MyCashApp
+import android.app.KeyguardManager
 
 /** Keeps mycash ussd alive in the background with a quiet ongoing notification. */
 class MyCashForegroundService : Service() {
+
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action
+            val app = context?.applicationContext as? MyCashApp
+            if (action == Intent.ACTION_USER_PRESENT) {
+                app?.queue?.recoverQueued()
+                return
+            }
+            if (action == Intent.ACTION_SCREEN_ON) {
+                val km = context?.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                val locked = km != null && (
+                    km.isKeyguardLocked ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && km.isDeviceLocked)
+                    )
+                if (!locked) app?.queue?.recoverQueued()
+            }
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureChannel()
         val openIntent = PendingIntent.getActivity(
@@ -42,10 +66,22 @@ class MyCashForegroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            registerReceiver(unlockReceiver, filter)
+        }
         return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(unlockReceiver) }
+        super.onDestroy()
+    }
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

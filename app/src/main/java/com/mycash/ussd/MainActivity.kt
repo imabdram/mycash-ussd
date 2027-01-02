@@ -18,6 +18,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,9 +37,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -48,9 +54,12 @@ import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Accessibility
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.People
@@ -64,8 +73,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -77,6 +84,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -103,12 +111,17 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -122,9 +135,12 @@ import com.mycash.ussd.data.TransactionEntity
 import com.mycash.ussd.service.MyCashForegroundService
 import com.mycash.ussd.sms.PhoneNormalizer
 import com.mycash.ussd.sms.SmsReceiver
+import com.mycash.ussd.ui.HomeDashboard
 import com.mycash.ussd.ui.OnboardingScreen
 import com.mycash.ussd.ui.PermissionHelpers
+import com.mycash.ussd.ui.components.EmptyState
 import com.mycash.ussd.ui.components.PastelIconBox
+import com.mycash.ussd.ui.components.SearchField
 import com.mycash.ussd.ui.components.StatusBadge
 import com.mycash.ussd.ui.theme.MyCashColors
 import com.mycash.ussd.ui.theme.MyCashTheme
@@ -197,8 +213,9 @@ private fun MainScaffold(app: MyCashApp) {
     val globalLimit by app.settings.globalMaxSendLimit.collectAsState()
 
     val headerTitle = when (selectedTab) {
-        0 -> "Customers"
-        1 -> "MyCash"
+        0 -> "Home"
+        1 -> "Customers"
+        2 -> "Activity"
         else -> "Settings"
     }
 
@@ -212,38 +229,60 @@ private fun MainScaffold(app: MyCashApp) {
                     .background(MyCashColors.HeaderGradient)
                     .padding(horizontal = 20.dp, vertical = 18.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = headerTitle,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        text = "MYCASH",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.65f)
                     )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.2f))
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    Spacer(Modifier.height(2.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = if (autoSend) "Auto-send ON" else "Paused",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White
+                            text = headerTitle,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        Spacer(Modifier.size(12.dp))
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (autoSend) Color.White.copy(alpha = 0.18f) else MyCashColors.Amber)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (autoSend) Color(0xFF34D399) else Color(0xFF3B2A00))
+                            )
+                            Text(
+                                text = if (autoSend) "Auto-send ON" else "Paused",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (autoSend) Color.White else Color(0xFF3B2A00),
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
         },
         floatingActionButton = {
-            if (selectedTab == 0) {
+            if (selectedTab == 1) {
                 FloatingActionButton(
                     onClick = { showAddCustomer = true },
-                    containerColor = MyCashColors.Red,
+                    containerColor = MyCashColors.BlueMid,
                     contentColor = Color.White,
                     shape = CircleShape
                 ) {
@@ -257,29 +296,36 @@ private fun MainScaffold(app: MyCashApp) {
                 tonalElevation = 4.dp
             ) {
                 val itemColors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MyCashColors.Red,
-                    selectedTextColor = MyCashColors.Red,
-                    indicatorColor = MyCashColors.RedSoft,
+                    selectedIconColor = MyCashColors.BlueMid,
+                    selectedTextColor = MyCashColors.BlueMid,
+                    indicatorColor = MyCashColors.BlueSoft,
                     unselectedIconColor = MyCashColors.TextSecondary,
                     unselectedTextColor = MyCashColors.TextSecondary
                 )
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Outlined.People, contentDescription = null) },
-                    label = { Text("Customers") },
+                    icon = { Icon(Icons.Outlined.Home, contentDescription = null) },
+                    label = { Text("Home") },
                     colors = itemColors
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Outlined.History, contentDescription = null) },
-                    label = { Text("Activity") },
+                    icon = { Icon(Icons.Outlined.People, contentDescription = null) },
+                    label = { Text("Customers") },
                     colors = itemColors
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Outlined.History, contentDescription = null) },
+                    label = { Text("Activity") },
+                    colors = itemColors
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
                     label = { Text("Settings") },
                     colors = itemColors
@@ -288,8 +334,17 @@ private fun MainScaffold(app: MyCashApp) {
         }
     ) { padding ->
         when (selectedTab) {
-            0 -> CustomersTab(
+            0 -> HomeDashboard(
                 customers = customers,
+                transactions = transactions,
+                modifier = Modifier.padding(padding),
+                onAddCustomer = { showAddCustomer = true },
+                onOpenCustomers = { selectedTab = 1 },
+                onOpenActivity = { selectedTab = 2 }
+            )
+            1 -> CustomersTab(
+                customers = customers,
+                onAddCustomer = { showAddCustomer = true },
                 modifier = Modifier.padding(padding),
                 onToggle = { customer ->
                     scope.launch {
@@ -349,7 +404,7 @@ private fun MainScaffold(app: MyCashApp) {
                     }
                 }
             )
-            1 -> ActivityTab(
+            2 -> ActivityTab(
                 transactions = transactions,
                 modifier = Modifier.padding(padding),
                 onRetry = { tx ->
@@ -471,7 +526,7 @@ private fun MainScaffold(app: MyCashApp) {
                     }
                 }
             )
-            2 -> SettingsTab(
+            3 -> SettingsTab(
                 app = app,
                 modifier = Modifier.padding(padding),
                 onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
@@ -568,6 +623,7 @@ private fun MainScaffold(app: MyCashApp) {
 @Composable
 private fun CustomersTab(
     customers: List<CustomerEntity>,
+    onAddCustomer: () -> Unit,
     modifier: Modifier,
     onToggle: (CustomerEntity) -> Unit,
     onDelete: (CustomerEntity) -> Unit,
@@ -597,60 +653,42 @@ private fun CustomersTab(
     )
 
     Column(modifier = modifier.fillMaxSize()) {
-        OutlinedTextField(
+        SearchField(
             value = search,
             onValueChange = { search = it },
-            placeholder = { Text("Search name or number") },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            placeholder = "Search name or number",
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         )
         if (filtered.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                PastelIconBox(
-                    icon = Icons.Outlined.People,
-                    tint = MyCashColors.BlueMid,
-                    background = MyCashColors.BlueSoft,
-                    size = 64.dp,
-                    iconSize = 30.dp
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    if (customers.isEmpty()) "No customers yet" else "No matching customers",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MyCashColors.TextPrimary
-                )
-                if (customers.isEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Tap + to add a customer's MyCash and Sahal numbers.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MyCashColors.TextSecondary
-                    )
-                }
-            }
+            EmptyState(
+                icon = Icons.Outlined.People,
+                title = if (customers.isEmpty()) "No customers yet" else "No matching customers",
+                message = if (customers.isEmpty()) {
+                    "Add a customer's MyCash and Sahal numbers to start sending automatically."
+                } else {
+                    "Try a different name or number."
+                },
+                actionLabel = if (customers.isEmpty()) "Add customer" else null,
+                onAction = if (customers.isEmpty()) onAddCustomer else null,
+                modifier = Modifier.padding(bottom = 88.dp)
+            )
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                itemsIndexed(filtered, key = { _, c -> c.id }) { index, customer ->
-                    val (tint, bg) = pastelPalette[index % pastelPalette.size]
+                items(filtered, key = { it.id }) { customer ->
+                    val (tint, bg) = pastelPalette[Math.floorMod(customer.id.toInt(), pastelPalette.size)]
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
                         border = BorderStroke(1.dp, MyCashColors.Border),
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(20.dp)
                     ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
+                        Column(modifier = Modifier.padding(16.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -665,7 +703,9 @@ private fun CustomersTab(
                                         customer.name,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MyCashColors.TextPrimary
+                                        color = MyCashColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         if (PhoneNormalizer.isMerchantNumber(customer.mycashNumber)) "MyCash: ${customer.mycashNumber} (*926*)"
@@ -710,7 +750,7 @@ private fun CustomersTab(
                                     },
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.Red)
+                                    colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.BlueMid)
                                 ) {
                                     Icon(
                                         Icons.AutoMirrored.Outlined.Send,
@@ -746,8 +786,14 @@ private fun CustomersTab(
 
     sendTarget?.let { customer ->
         val parsed = sendAmount.trim().toDoubleOrNull()
+        val canSend = parsed != null && parsed > 0.0 && parsed.isFinite()
         val channel = if (sendChannel == "SAHAL") "SAHAL" else "MYCASH"
         val targetLabel = if (channel == "SAHAL") "Target Sahal: ${customer.sahalNumber}" else "Target MyCash: ${customer.mycashNumber}"
+        val amountFocus = remember { FocusRequester() }
+        LaunchedEffect(sendTarget) {
+            delay(150)
+            runCatching { amountFocus.requestFocus() }
+        }
         AlertDialog(
             onDismissRequest = { sendTarget = null },
             containerColor = MyCashColors.Surface,
@@ -760,14 +806,14 @@ private fun CustomersTab(
                             onClick = { sendChannel = "MYCASH" },
                             label = { Text("MyCash") },
                             shape = RoundedCornerShape(50),
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MyCashColors.Red, selectedLabelColor = Color.White)
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MyCashColors.BlueMid, selectedLabelColor = Color.White)
                         )
                         FilterChip(
                             selected = channel == "SAHAL",
                             onClick = { sendChannel = "SAHAL" },
                             label = { Text("Sahal") },
                             shape = RoundedCornerShape(50),
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MyCashColors.Red, selectedLabelColor = Color.White)
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MyCashColors.BlueMid, selectedLabelColor = Color.White)
                         )
                     }
                     Text(targetLabel, style = MaterialTheme.typography.bodySmall, color = MyCashColors.TextSecondary)
@@ -775,22 +821,41 @@ private fun CustomersTab(
                         value = sendAmount,
                         onValueChange = { sendAmount = it },
                         label = { Text("Amount (USD)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        isError = sendAmount.isNotBlank() && !canSend,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = {
+                            if (canSend) {
+                                onManualSend(customer, parsed!!, channel)
+                                sendTarget = null
+                            }
+                        }),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(amountFocus)
                     )
+                    if (sendAmount.isNotBlank() && !canSend) {
+                        Text(
+                            "Enter an amount greater than 0",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MyCashColors.Red
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        if (parsed != null && parsed > 0.0 && parsed.isFinite()) {
-                            onManualSend(customer, parsed, channel)
+                        if (canSend) {
+                            onManualSend(customer, parsed!!, channel)
                             sendTarget = null
                         }
                     },
-                    enabled = parsed != null && parsed > 0.0 && parsed.isFinite(),
+                    enabled = canSend,
                     shape = RoundedCornerShape(10.dp)
                 ) { Text("Queue send") }
             },
@@ -812,7 +877,7 @@ private fun CustomersTab(
                         onDelete(customer)
                         deleteTarget = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.Red),
+                    colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.BlueMid),
                     shape = RoundedCornerShape(10.dp)
                 ) { Text("Delete") }
             },
@@ -913,22 +978,21 @@ private fun ActivityTab(
             )
         }
 
-        OutlinedTextField(
+        SearchField(
             value = search,
             onValueChange = { search = it },
-            placeholder = { Text("Search name or number") },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            placeholder = "Search name or number",
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val unconfirmedCount = transactions.count { it.status == "UNCONFIRMED" }
             val statuses = listOf(
                 null to "All",
                 "SENT" to "Sent",
-                "UNCONFIRMED" to "Unconfirmed",
+                "UNCONFIRMED" to if (unconfirmedCount > 0) "Unconfirmed ($unconfirmedCount)" else "Unconfirmed",
                 "QUEUED" to "Queued",
                 "SENDING" to "Sending",
                 "FAILED" to "Failed",
@@ -943,25 +1007,23 @@ private fun ActivityTab(
                     label = { Text(label) },
                     shape = RoundedCornerShape(50),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MyCashColors.Red,
+                        selectedContainerColor = MyCashColors.BlueMid,
                         selectedLabelColor = Color.White
                     )
                 )
             }
         }
         if (filtered.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    if (transactions.isEmpty()) "No transactions yet" else "No matching transactions",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MyCashColors.TextPrimary
-                )
-            }
+            EmptyState(
+                icon = Icons.Outlined.History,
+                title = if (transactions.isEmpty()) "No transactions yet" else "No matching transactions",
+                message = if (transactions.isEmpty()) {
+                    "Incoming payment SMS and manual sends will appear here."
+                } else {
+                    "Try another search or change the status filter."
+                },
+                modifier = Modifier.padding(24.dp)
+            )
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -975,10 +1037,10 @@ private fun ActivityTab(
                             .clickable { detailTxId = tx.id },
                         colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
                         border = BorderStroke(1.dp, MyCashColors.Border),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(18.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(
@@ -993,7 +1055,10 @@ private fun ActivityTab(
                                         tx.customerName ?: tx.receivingNumber,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MyCashColors.TextPrimary
+                                        color = MyCashColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                     StatusBadge(tx.status)
                                 }
@@ -1087,6 +1152,7 @@ private fun ActivityTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsTab(
     app: MyCashApp,
@@ -1110,6 +1176,7 @@ private fun SettingsTab(
     var appLockExpanded by remember { mutableStateOf(false) }
     var appLockEnabled by remember { mutableStateOf(app.settings.isAppLockEnabled()) }
     var biometricEnabled by remember { mutableStateOf(app.settings.isBiometricEnabled()) }
+    var allowSendWhileLocked by remember { mutableStateOf(app.settings.isAllowSendWhileLocked()) }
 
     var sendersExpanded by remember { mutableStateOf(false) }
     var sahalSender by remember { mutableStateOf(app.settings.getSahalSender()) }
@@ -1131,6 +1198,10 @@ private fun SettingsTab(
     var selectedGolisSim by remember { mutableIntStateOf(app.settings.getGolisSimSlot()) }
 
     var backupExpanded by remember { mutableStateOf(false) }
+
+    var limitFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var thresholdFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var showClearSahalConfirm by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -1185,6 +1256,43 @@ private fun SettingsTab(
         }
     }
 
+    val globalLimitSavedText = globalLimit.let { if (it > 0.0) it.toString() else "" }
+    val limitChanged = globalLimitText.trim() != globalLimitSavedText
+    val thresholdSavedText = app.settings.getLowBalanceThreshold().toString()
+    val thresholdChanged = lowBalanceText.trim() != thresholdSavedText
+    val sendersChanged = sahalSender != app.settings.getSahalSender() ||
+        evcSender != app.settings.getEvcPlusSender() ||
+        zaadSender != app.settings.getZaadSender() ||
+        mycashSender != app.settings.getMyCashSender()
+
+    fun saveGlobalLimit() {
+        val raw = globalLimitText.trim()
+        val limit = if (raw.isEmpty()) 0.0 else raw.toDoubleOrNull()
+        if (limit == null || !limit.isFinite() || limit < 0.0) {
+            limitFeedback = "Enter a valid limit (0 or more)" to true
+            return
+        }
+        app.settings.setGlobalMaxSendLimit(limit)
+        val saved = app.settings.getGlobalMaxSendLimit()
+        globalLimitText = if (saved > 0.0) saved.toString() else ""
+        limitFeedback = "Saved: ${if (saved > 0.0) "$$saved" else "no limit"}" to false
+        onMessage("Global limit saved ($$saved)")
+    }
+
+    fun saveThreshold() {
+        val raw = lowBalanceText.trim()
+        val threshold = if (raw.isEmpty()) 0.0 else raw.toDoubleOrNull()
+        if (threshold == null || !threshold.isFinite() || threshold < 0.0) {
+            thresholdFeedback = "Enter a valid threshold (0 or more)" to true
+            return
+        }
+        app.settings.setLowBalanceThreshold(threshold)
+        val saved = app.settings.getLowBalanceThreshold()
+        lowBalanceText = saved.toString()
+        thresholdFeedback = if (saved > 0.0) "Saved: alert under $$saved" to false else "Saved: alert off" to false
+        onMessage("Alert threshold saved ($$saved)")
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -1193,12 +1301,88 @@ private fun SettingsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (app.settings.usingFallback) {
-            Text(
-                "Warning: secure storage is unavailable. Settings are saved in standard storage.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MyCashColors.Red
-            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MyCashColors.RedSoft),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PastelIconBox(
+                        icon = Icons.Outlined.Info,
+                        tint = MyCashColors.Red,
+                        background = Color.White
+                    )
+                    Text(
+                        "Secure storage is unavailable. Settings are saved in standard storage.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MyCashColors.Red
+                    )
+                }
+            }
         }
+
+        // Top status strip: Auto-send switch plus PIN state badges.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PastelIconBox(
+                        icon = Icons.Outlined.AccountBalanceWallet,
+                        tint = MyCashColors.Green,
+                        background = MyCashColors.GreenSoft
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Auto-send MyCash",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MyCashColors.TextPrimary
+                        )
+                        Text(
+                            "Auto-dial *928* (MyCash) or *883* / *884* (Sahal) for matching payments.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MyCashColors.TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = autoSend,
+                        onCheckedChange = { app.settings.setAutoSendEnabled(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = MyCashColors.Green
+                        )
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SettingsStatusPill(
+                        text = if (hasPin) "MyCash PIN · Saved" else "MyCash PIN · Not set",
+                        positive = hasPin
+                    )
+                    SettingsStatusPill(
+                        text = if (hasSahalPin) "Sahal PIN · Saved" else "Sahal PIN · Not set",
+                        positive = hasSahalPin
+                    )
+                }
+            }
+        }
+
+        SettingsSectionHeader("Payments")
+
         // Global Max Send Limit Card
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -1224,82 +1408,46 @@ private fun SettingsTab(
                             color = MyCashColors.TextPrimary
                         )
                         Text(
-                            "Default max limit per transaction for all customers (0 for no limit)",
+                            "Used when a customer has no limit of their own.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MyCashColors.TextSecondary
                         )
                     }
+                    SettingsStatusPill(
+                        text = if (globalLimit > 0.0) "Limit · ${"%.2f".format(globalLimit)}" else "No limit",
+                        positive = true
+                    )
                 }
                 OutlinedTextField(
                     value = globalLimitText,
-                    onValueChange = { globalLimitText = it },
+                    onValueChange = {
+                        globalLimitText = it
+                        limitFeedback = null
+                    },
                     label = { Text("Global Limit ($ USD)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    placeholder = { Text("0 = no limit") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { if (limitChanged) saveGlobalLimit() }),
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+                InlineFeedback(limitFeedback)
                 OutlinedButton(
-                    onClick = {
-                        val raw = globalLimitText.trim()
-                        val limit = if (raw.isEmpty()) 0.0 else raw.toDoubleOrNull()
-                        if (limit == null || !limit.isFinite() || limit < 0.0) {
-                            onMessage("Enter a valid limit (0 or more)")
-                        } else {
-                            app.settings.setGlobalMaxSendLimit(limit)
-                            val saved = app.settings.getGlobalMaxSendLimit()
-                            globalLimitText = if (saved > 0.0) saved.toString() else ""
-                            onMessage("Global limit saved ($$saved)")
-                        }
-                    },
+                    onClick = { saveGlobalLimit() },
+                    enabled = limitChanged,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text("Save Global Limit")
+                    Text("Save Global Limit", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
-        // Auto-send toggle
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
-            border = BorderStroke(1.dp, MyCashColors.Border),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PastelIconBox(
-                    icon = Icons.Outlined.AccountBalanceWallet,
-                    tint = MyCashColors.Green,
-                    background = MyCashColors.GreenSoft
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "Auto-send MyCash",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MyCashColors.TextPrimary
-                    )
-                    Text(
-                        "Auto-dial *928* (MyCash) or *883* / *884* (Sahal) for matching payments.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MyCashColors.TextSecondary
-                    )
-                }
-                Switch(
-                    checked = autoSend,
-                    onCheckedChange = { app.settings.setAutoSendEnabled(it) },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = MyCashColors.Green
-                    )
-                )
-            }
-        }
+        SettingsSectionHeader("Security")
 
         // Collapsible MyCash PIN
         Card(
@@ -1312,7 +1460,8 @@ private fun SettingsTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { pinExpanded = !pinExpanded },
+                        .clickable { pinExpanded = !pinExpanded }
+                        .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1323,7 +1472,7 @@ private fun SettingsTab(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            if (hasPin) "MyCash PIN (saved)" else "MyCash PIN (not set)",
+                            "MyCash PIN",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MyCashColors.TextPrimary
@@ -1334,6 +1483,10 @@ private fun SettingsTab(
                             color = MyCashColors.TextSecondary
                         )
                     }
+                    SettingsStatusPill(
+                        text = if (hasPin) "Saved" else "Not set",
+                        positive = hasPin
+                    )
                     Icon(
                         imageVector = if (pinExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = if (pinExpanded) "Collapse" else "Expand",
@@ -1350,7 +1503,17 @@ private fun SettingsTab(
                             onValueChange = { pinText = it.filter { ch -> ch.isDigit() } },
                             label = { Text("New PIN") },
                             visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.NumberPassword,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = {
+                                if (pinText.isNotEmpty()) {
+                                    app.settings.setPin(pinText)
+                                    pinText = ""
+                                    onMessage("MyCash PIN saved")
+                                }
+                            }),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
@@ -1383,7 +1546,8 @@ private fun SettingsTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { sahalPinExpanded = !sahalPinExpanded },
+                        .clickable { sahalPinExpanded = !sahalPinExpanded }
+                        .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1394,7 +1558,7 @@ private fun SettingsTab(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            if (hasSahalPin) "Sahal PIN (saved)" else "Sahal PIN (not set)",
+                            "Sahal PIN",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MyCashColors.TextPrimary
@@ -1405,6 +1569,10 @@ private fun SettingsTab(
                             color = MyCashColors.TextSecondary
                         )
                     }
+                    SettingsStatusPill(
+                        text = if (hasSahalPin) "Saved" else "Not set",
+                        positive = hasSahalPin
+                    )
                     Icon(
                         imageVector = if (sahalPinExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = if (sahalPinExpanded) "Collapse" else "Expand",
@@ -1421,34 +1589,45 @@ private fun SettingsTab(
                             onValueChange = { sahalPinText = it.filter { ch -> ch.isDigit() } },
                             label = { Text("New Sahal PIN") },
                             visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.NumberPassword,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = {
+                                if (sahalPinText.isNotEmpty()) {
+                                    app.settings.setSahalPin(sahalPinText)
+                                    sahalPinText = ""
+                                    onMessage("Sahal PIN saved")
+                                }
+                            }),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Button(
-                            onClick = {
-                                app.settings.setSahalPin(sahalPinText)
-                                sahalPinText = ""
-                                onMessage("Sahal PIN saved")
-                            },
-                            enabled = sahalPinText.isNotEmpty(),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Save Sahal PIN", fontWeight = FontWeight.SemiBold)
-                        }
-                        if (hasSahalPin) {
-                            OutlinedButton(
+                            Button(
                                 onClick = {
-                                    app.settings.setSahalPin("")
+                                    app.settings.setSahalPin(sahalPinText)
                                     sahalPinText = ""
-                                    onMessage("Sahal PIN cleared — Sahal sends will fail until a Sahal PIN is saved")
+                                    onMessage("Sahal PIN saved")
                                 },
+                                enabled = sahalPinText.isNotEmpty(),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().height(44.dp)
+                                modifier = Modifier.weight(1f).height(48.dp)
                             ) {
-                                Text("Clear Sahal PIN", fontWeight = FontWeight.SemiBold)
+                                Text("Save Sahal PIN", fontWeight = FontWeight.SemiBold)
+                            }
+                            if (hasSahalPin) {
+                                TextButton(
+                                    onClick = { showClearSahalConfirm = true },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Clear", color = MyCashColors.Red, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
@@ -1467,7 +1646,8 @@ private fun SettingsTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { appLockExpanded = !appLockExpanded },
+                        .clickable { appLockExpanded = !appLockExpanded }
+                        .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1484,11 +1664,15 @@ private fun SettingsTab(
                             color = MyCashColors.TextPrimary
                         )
                         Text(
-                            if (appLockEnabled) "Enabled" else "Off",
+                            "Require PIN (and biometric if on) to open the app",
                             style = MaterialTheme.typography.bodySmall,
                             color = MyCashColors.TextSecondary
                         )
                     }
+                    SettingsStatusPill(
+                        text = if (appLockEnabled) "Enabled" else "Off",
+                        positive = appLockEnabled
+                    )
                     Icon(
                         imageVector = if (appLockExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = if (appLockExpanded) "Collapse" else "Expand",
@@ -1520,7 +1704,7 @@ private fun SettingsTab(
                                 },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
-                                    checkedTrackColor = MyCashColors.Red
+                                    checkedTrackColor = MyCashColors.BlueMid
                                 )
                             )
                         }
@@ -1558,7 +1742,7 @@ private fun SettingsTab(
                                 },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
-                                    checkedTrackColor = MyCashColors.Red
+                                    checkedTrackColor = MyCashColors.BlueMid
                                 )
                             )
                         }
@@ -1566,6 +1750,50 @@ private fun SettingsTab(
                 }
             }
         }
+
+        // Collapsible: send while phone is locked
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Send while phone is locked",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MyCashColors.TextPrimary
+                        )
+                        Text(
+                            "Try to send even if the screen is locked. Uses the USSD dialog if it shows, or the carrier SMS receipt. Risk: lock-screen notifications may be misread.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MyCashColors.TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = allowSendWhileLocked,
+                        onCheckedChange = {
+                            allowSendWhileLocked = it
+                            app.settings.setAllowSendWhileLocked(it)
+                            onMessage(if (it) "Send while locked enabled" else "Send while locked disabled")
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = MyCashColors.BlueMid
+                        )
+                    )
+                }
+            }
+        }
+
+        SettingsSectionHeader("SIM & SMS senders")
 
         // Collapsible SMS senders (3 fields: SAHAL=898, EVCPLUS=192, ZAAD=empty)
         Card(
@@ -1578,7 +1806,8 @@ private fun SettingsTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { sendersExpanded = !sendersExpanded },
+                        .clickable { sendersExpanded = !sendersExpanded }
+                        .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1652,15 +1881,18 @@ private fun SettingsTab(
                                 app.settings.setProviderSenders(sahalSender, evcSender, zaadSender, mycashSender)
                                 onMessage("SMS senders saved")
                             },
+                            enabled = sendersChanged,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
-                            Text("Save senders")
+                            Text("Save senders", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
         }
+
+        SettingsSectionHeader("Notifications")
 
         // Collapsible Notifications
         Card(
@@ -1673,7 +1905,8 @@ private fun SettingsTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { notifExpanded = !notifExpanded },
+                        .clickable { notifExpanded = !notifExpanded }
+                        .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1728,30 +1961,29 @@ private fun SettingsTab(
                         }
                         OutlinedTextField(
                             value = lowBalanceText,
-                            onValueChange = { lowBalanceText = it },
+                            onValueChange = {
+                                lowBalanceText = it
+                                thresholdFeedback = null
+                            },
                             label = { Text("Low balance threshold (USD)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            placeholder = { Text("0 = alert off") },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { if (thresholdChanged) saveThreshold() }),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
+                        InlineFeedback(thresholdFeedback)
                         OutlinedButton(
-                            onClick = {
-                                val raw = lowBalanceText.trim()
-                                val threshold = if (raw.isEmpty()) 0.0 else raw.toDoubleOrNull()
-                                if (threshold == null || !threshold.isFinite() || threshold < 0.0) {
-                                    onMessage("Enter a valid threshold (0 or more)")
-                                } else {
-                                    app.settings.setLowBalanceThreshold(threshold)
-                                    val saved = app.settings.getLowBalanceThreshold()
-                                    lowBalanceText = saved.toString()
-                                    onMessage("Alert threshold saved ($$saved)")
-                                }
-                            },
+                            onClick = { saveThreshold() },
+                            enabled = thresholdChanged,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
-                            Text("Save alert threshold")
+                            Text("Save alert threshold", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1769,7 +2001,8 @@ private fun SettingsTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { simExpanded = !simExpanded },
+                        .clickable { simExpanded = !simExpanded }
+                        .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1807,7 +2040,7 @@ private fun SettingsTab(
                                     onClick = { selectedSim = slot; app.settings.setSelectedSimSlot(slot); onMessage("Amtel SIM set to $label") },
                                     label = { Text(label) },
                                     shape = RoundedCornerShape(50),
-                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MyCashColors.Red, selectedLabelColor = Color.White)
+                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MyCashColors.BlueMid, selectedLabelColor = Color.White)
                                 )
                             }
                         }
@@ -1819,7 +2052,7 @@ private fun SettingsTab(
                                     onClick = { selectedGolisSim = slot; app.settings.setGolisSimSlot(slot); onMessage("Golis SIM set to $label") },
                                     label = { Text(label) },
                                     shape = RoundedCornerShape(50),
-                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MyCashColors.Red, selectedLabelColor = Color.White)
+                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MyCashColors.BlueMid, selectedLabelColor = Color.White)
                                 )
                             }
                         }
@@ -1833,6 +2066,8 @@ private fun SettingsTab(
             }
         }
 
+        SettingsSectionHeader("Backup")
+
         // Collapsible Backup & Restore
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -1844,7 +2079,8 @@ private fun SettingsTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { backupExpanded = !backupExpanded },
+                        .clickable { backupExpanded = !backupExpanded }
+                        .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1896,22 +2132,155 @@ private fun SettingsTab(
             }
         }
 
-        OutlinedButton(
-            onClick = { PermissionHelpers.openAccessibilitySettings(context) },
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
+        SettingsSectionHeader("Tools")
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(16.dp)
         ) {
-            Text("Open Accessibility settings")
-        }
-        OutlinedButton(
-            onClick = { app.settings.setOnboardingDone(false) },
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Re-run onboarding & permissions")
+            Column {
+                SettingsLinkRow(
+                    icon = Icons.Outlined.Accessibility,
+                    tint = MyCashColors.BlueMid,
+                    background = MyCashColors.BlueSoft,
+                    title = "Accessibility settings",
+                    subtitle = "Open the phone's auto-PIN service settings",
+                    onClick = { PermissionHelpers.openAccessibilitySettings(context) }
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .height(1.dp)
+                        .background(MyCashColors.Border)
+                )
+                SettingsLinkRow(
+                    icon = Icons.Default.Refresh,
+                    tint = MyCashColors.Green,
+                    background = MyCashColors.GreenSoft,
+                    title = "Re-run onboarding",
+                    subtitle = "Review permissions, PINs and SIM cards",
+                    onClick = { app.settings.setOnboardingDone(false) }
+                )
+            }
         }
         Spacer(Modifier.height(8.dp))
+
+        if (showClearSahalConfirm) {
+            AlertDialog(
+                onDismissRequest = { showClearSahalConfirm = false },
+                title = { Text("Clear Sahal PIN?") },
+                text = {
+                    Text("Sahal sends (*883* / *884*) will fail until a new Sahal PIN is saved. The MyCash PIN is not changed.")
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showClearSahalConfirm = false
+                            app.settings.setSahalPin("")
+                            sahalPinText = ""
+                            onMessage("Sahal PIN cleared — Sahal sends will fail until a Sahal PIN is saved")
+                        }
+                    ) {
+                        Text("Clear PIN", color = MyCashColors.Red, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showClearSahalConfirm = false }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
     }
+}
+
+@Composable
+private fun SettingsLinkRow(
+    icon: ImageVector,
+    tint: Color,
+    background: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        PastelIconBox(
+            icon = icon,
+            tint = tint,
+            background = background
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MyCashColors.TextPrimary
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MyCashColors.TextSecondary
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MyCashColors.TextMuted
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+        color = MyCashColors.TextPrimary,
+        modifier = Modifier.padding(start = 4.dp, top = 8.dp)
+    )
+}
+
+@Composable
+private fun SettingsStatusPill(text: String, positive: Boolean) {
+    val background = if (positive) MyCashColors.GreenSoft else MyCashColors.RedSoft
+    val foreground = if (positive) MyCashColors.Green else MyCashColors.Red
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(background)
+            .padding(horizontal = 10.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = foreground,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun InlineFeedback(feedback: Pair<String, Boolean>?) {
+    if (feedback == null) return
+    val isError = feedback.second
+    Text(
+        text = feedback.first,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (isError) MyCashColors.Red else MyCashColors.Green
+    )
 }
 
 @Composable
@@ -1940,13 +2309,14 @@ private fun ChannelTotalsCard(
         )
         Text(
             "$${"%.2f".format(total)}",
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             color = Color.White,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
-            "$sentCount ${if (sentCount == 1) "time" else "times"}",
+            "$sentCount sent",
             style = MaterialTheme.typography.labelSmall,
             color = Color.White.copy(alpha = 0.9f)
         )
@@ -1962,37 +2332,6 @@ private fun ChannelTotalsCard(
                 color = if (failedCount > 0) Color(0xFFFECACA) else Color.White.copy(alpha = 0.75f)
             )
         }
-    }
-}
-
-@Composable
-private fun PayModeOption(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Checkbox(
-            checked = checked,
-            onCheckedChange = { if (it) onCheckedChange(true) },
-            modifier = Modifier.size(34.dp),
-            colors = CheckboxDefaults.colors(
-                checkedColor = MyCashColors.Red,
-                checkmarkColor = Color.White
-            )
-        )
-        Text(
-            label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MyCashColors.TextPrimary,
-            maxLines = 1,
-            softWrap = false
-        )
     }
 }
 
@@ -2163,7 +2502,7 @@ private fun TransactionDetailDialog(
                     Button(
                         onClick = onDismiss,
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.Red),
+                        colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.BlueMid),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -2203,7 +2542,11 @@ private fun NotificationToggleRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -2223,6 +2566,7 @@ private fun NotificationToggleRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CustomerDialog(
     title: String,
@@ -2278,43 +2622,68 @@ private fun CustomerDialog(
     val limitValid = parsedLimit != null && parsedLimit.isFinite() && parsedLimit >= 0.0
     val canSave = name.isNotBlank() && isMyCashValid && isSahalValid && limitValid
 
+    val nameFocus = remember { FocusRequester() }
+    val mycashFocus = remember { FocusRequester() }
+    val sahalFocus = remember { FocusRequester() }
+    val limitFocus = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        delay(150)
+        runCatching { nameFocus.requestFocus() }
+    }
+
     val maxDialogHeight = (LocalConfiguration.current.screenHeightDp - 48).dp.coerceAtLeast(320.dp)
+    val subtitle = if (initial == null) "Add a new customer and their wallet numbers" else "Update customer details"
+
     Dialog(onDismissRequest = onDismiss) {
         Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface)
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 480.dp)
+                .imePadding(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = maxDialogHeight)
-                    .verticalScroll(rememberScrollState())
             ) {
-                // MyCash gradient header matching sample colors
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MyCashColors.HeaderGradient)
-                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            modifier = Modifier.weight(1f)
+                        PastelIconBox(
+                            icon = Icons.Outlined.Person,
+                            tint = Color.White,
+                            background = Color.White.copy(alpha = 0.18f),
+                            size = 40.dp,
+                            iconSize = 20.dp
                         )
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.size(40.dp)
-                        ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.75f),
+                                maxLines = 1
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Close",
@@ -2326,47 +2695,45 @@ private fun CustomerDialog(
 
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Section 1: identity
+                    SectionHeader("Customer")
                     CustomerFormField(
                         label = "Customer Name",
                         value = name,
-                        onValueChange = { name = it }
+                        onValueChange = { name = it },
+                        leadingIcon = Icons.Outlined.Person,
+                        required = true,
+                        imeAction = ImeAction.Next,
+                        onImeAction = { mycashFocus.requestFocus() },
+                        focusRequester = nameFocus
                     )
 
-                    // Section 2: which wallet channel(s) we SEND OUT to the customer on (payMode)
+                    SectionHeader("Send mode")
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Send to customer via:",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MyCashColors.TextSecondary
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            PayModeOption(
-                                label = "MyCash only",
-                                checked = payMode == "MYCASH",
-                                onCheckedChange = { payMode = "MYCASH" },
-                                modifier = Modifier.weight(1f)
-                            )
-                            PayModeOption(
-                                label = "Sahal only",
-                                checked = payMode == "SAHAL",
-                                onCheckedChange = { payMode = "SAHAL" },
-                                modifier = Modifier.weight(1f)
-                            )
-                            PayModeOption(
-                                label = "Both",
-                                checked = payMode == "BOTH",
-                                onCheckedChange = { payMode = "BOTH" },
-                                modifier = Modifier.weight(0.7f)
-                            )
+                            listOf(
+                                "MYCASH" to "MyCash only",
+                                "SAHAL" to "Sahal only",
+                                "BOTH" to "Both"
+                            ).forEach { (value, label) ->
+                                FilterChip(
+                                    selected = payMode == value,
+                                    onClick = { payMode = value },
+                                    label = { Text(label) },
+                                    shape = RoundedCornerShape(50),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MyCashColors.BlueMid,
+                                        selectedLabelColor = Color.White
+                                    )
+                                )
+                            }
                         }
                         Text(
                             when (payMode) {
@@ -2379,45 +2746,76 @@ private fun CustomerDialog(
                         )
                     }
 
-                    // Section 3: the customer's two wallet numbers (used to receive and to send back)
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    SectionHeader("Wallet numbers")
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         CustomerFormField(
                             label = "MyCash Number (Amtel)",
                             value = mycash,
                             onValueChange = { mycash = sanitizePhoneInput(it) },
                             keyboardType = KeyboardType.Phone,
+                            leadingIcon = Icons.Outlined.AccountBalanceWallet,
                             badge = if (PhoneNormalizer.isMerchantNumber(mycash)) "Merchant (*926*)" else null,
-                            errorText = if (mycash.isNotBlank() && !isMyCashValid) "Enter a 10-digit mobile number or 6-digit merchant number" else null
+                            errorText = if (mycash.isNotBlank() && !isMyCashValid) "Enter a 10-digit mobile number or 6-digit merchant number" else null,
+                            helperText = if (mycash.isBlank()) "10-digit mobile (0...) or 6-digit merchant" else null,
+                            imeAction = ImeAction.Next,
+                            onImeAction = { sahalFocus.requestFocus() },
+                            focusRequester = mycashFocus
                         )
                         CustomerFormField(
                             label = "Sahal Number (Golis)",
                             value = sahal,
                             onValueChange = { sahal = sanitizePhoneInput(it) },
                             keyboardType = KeyboardType.Phone,
+                            leadingIcon = Icons.Outlined.AccountBalanceWallet,
                             badge = if (PhoneNormalizer.isGolisMerchantNumber(sahal)) "Merchant (*884*)" else null,
-                            errorText = if (sahal.isNotBlank() && !isSahalValid) "Enter a 10-digit mobile number or 6-digit merchant number" else null
-                        )
-                        CustomerFormField(
-                            label = "Max Send Limit per Transaction ($ USD)",
-                            value = maxSendLimitText,
-                            onValueChange = { maxSendLimitText = it },
-                            keyboardType = KeyboardType.Decimal,
-                            placeholder = if (globalLimit > 0.0) "Global: $globalLimit" else "No limit",
-                            errorText = if (!limitValid) "Enter 0 or more" else null,
-                            helperText = "Leave blank to use the global limit."
+                            errorText = if (sahal.isNotBlank() && !isSahalValid) "Enter a 10-digit mobile number or 6-digit merchant number" else null,
+                            helperText = if (sahal.isBlank()) "10-digit mobile (0...) or 6-digit merchant" else null,
+                            imeAction = ImeAction.Next,
+                            onImeAction = { limitFocus.requestFocus() },
+                            focusRequester = sahalFocus
                         )
                     }
 
+                    SectionHeader("Send limit")
+                    CustomerFormField(
+                        label = "Max Send Limit per Transaction (USD)",
+                        value = maxSendLimitText,
+                        onValueChange = { maxSendLimitText = it },
+                        keyboardType = KeyboardType.Decimal,
+                        leadingIcon = Icons.Outlined.AccountBalanceWallet,
+                        placeholder = if (globalLimit > 0.0) "Global: ${"%.2f".format(globalLimit)}" else "No limit",
+                        errorText = if (maxSendLimitText.isNotBlank() && !limitValid) "Enter 0 or more" else null,
+                        helperText = "Leave blank to use the global limit.",
+                        imeAction = ImeAction.Done,
+                        onImeAction = {
+                            if (canSave) onSave(name, mycash, sahal, payMode, parsedLimit ?: 0.0)
+                        },
+                        focusRequester = limitFocus
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) {
+                        Text("Cancel", fontWeight = FontWeight.SemiBold)
+                    }
                     Button(
                         onClick = {
                             onSave(name, mycash, sahal, payMode, parsedLimit ?: 0.0)
                         },
                         enabled = canSave,
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.Red),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
+                        colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.BlueMid),
+                        modifier = Modifier.weight(1f).height(48.dp)
                     ) {
                         Text("Save Customer", fontWeight = FontWeight.Bold)
                     }
@@ -2425,6 +2823,16 @@ private fun CustomerDialog(
             }
         }
     }
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Text(
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MyCashColors.TextMuted
+    )
 }
 
 @Composable
@@ -2436,7 +2844,12 @@ private fun CustomerFormField(
     badge: String? = null,
     placeholder: String? = null,
     errorText: String? = null,
-    helperText: String? = null
+    helperText: String? = null,
+    leadingIcon: ImageVector? = null,
+    imeAction: ImeAction = ImeAction.Default,
+    onImeAction: (() -> Unit)? = null,
+    focusRequester: FocusRequester? = null,
+    required: Boolean = false
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -2448,10 +2861,11 @@ private fun CustomerFormField(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                label,
+                text = if (required) "$label *" else label,
                 style = MaterialTheme.typography.labelMedium,
                 color = MyCashColors.TextSecondary,
-                maxLines = 1
+                maxLines = 1,
+                modifier = Modifier.weight(1f, fill = false)
             )
             if (badge != null) {
                 Text(
@@ -2472,23 +2886,50 @@ private fun CustomerFormField(
             onValueChange = onValueChange,
             placeholder = placeholder?.let { { Text(it) } },
             isError = errorText != null,
-            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            leadingIcon = leadingIcon?.let { icon ->
+                { Icon(imageVector = icon, contentDescription = null, tint = MyCashColors.TextMuted) }
+            },
+            trailingIcon = if (value.isNotEmpty()) {
+                {
+                    IconButton(onClick = { onValueChange("") }) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear",
+                            tint = MyCashColors.TextMuted
+                        )
+                    }
+                }
+            } else null,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+            keyboardActions = KeyboardActions(
+                onNext = { onImeAction?.invoke() },
+                onDone = { onImeAction?.invoke() }
+            ),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MyCashColors.Surface,
+                unfocusedContainerColor = MyCashColors.SurfaceAlt,
+                unfocusedBorderColor = MyCashColors.Border,
+                focusedBorderColor = MyCashColors.BlueMid,
+                errorBorderColor = MyCashColors.Red
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 54.dp)
+                .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
         )
         val message = errorText ?: helperText
         if (message != null) {
             Text(
                 message,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (errorText != null) MyCashColors.Red else MyCashColors.TextSecondary
+                color = if (errorText != null) MyCashColors.Red else MyCashColors.TextMuted
             )
         }
     }
 }
+
 
 @Composable
 private fun AppLockScreen(
@@ -2505,6 +2946,12 @@ private fun AppLockScreen(
     var wrongAttempts by remember { mutableStateOf(0) }
     var lockedUntil by remember { mutableStateOf(0L) }
     var cancellationSignal by remember { mutableStateOf<CancellationSignal?>(null) }
+    val pinFocus = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        delay(200)
+        runCatching { pinFocus.requestFocus() }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -2582,10 +3029,36 @@ private fun AppLockScreen(
         )
     }
 
+    fun submitPin() {
+        val now = System.currentTimeMillis()
+        when {
+            now < lockedUntil -> error = "Too many attempts. Wait a few seconds."
+            MessageDigest.isEqual(
+                pin.toByteArray(Charsets.UTF_8),
+                expectedPin.toByteArray(Charsets.UTF_8)
+            ) -> {
+                info = null
+                onUnlocked()
+            }
+            else -> {
+                wrongAttempts++
+                if (wrongAttempts >= 3) {
+                    wrongAttempts = 0
+                    lockedUntil = now + 5_000L
+                    error = "Too many attempts. Wait 5 seconds."
+                } else {
+                    error = "Invalid Pin or Password"
+                }
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MyCashColors.Surface)
+            .imePadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -2680,7 +3153,11 @@ private fun AppLockScreen(
                 },
                 isError = error == "Invalid Pin or Password",
                 visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.NumberPassword,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { if (pin.isNotEmpty()) submitPin() }),
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
                 trailingIcon = {
@@ -2692,36 +3169,16 @@ private fun AppLockScreen(
                         )
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(pinFocus)
             )
             Spacer(Modifier.height(20.dp))
             Button(
-                onClick = {
-                    val now = System.currentTimeMillis()
-                    when {
-                        now < lockedUntil -> error = "Too many attempts. Wait a few seconds."
-                        MessageDigest.isEqual(
-                            pin.toByteArray(Charsets.UTF_8),
-                            expectedPin.toByteArray(Charsets.UTF_8)
-                        ) -> {
-                            info = null
-                            onUnlocked()
-                        }
-                        else -> {
-                            wrongAttempts++
-                            if (wrongAttempts >= 3) {
-                                wrongAttempts = 0
-                                lockedUntil = now + 5_000L
-                                error = "Too many attempts. Wait 5 seconds."
-                            } else {
-                                error = "Invalid Pin or Password"
-                            }
-                        }
-                    }
-                },
+                onClick = { submitPin() },
                 enabled = pin.isNotEmpty(),
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.Red),
+                colors = ButtonDefaults.buttonColors(containerColor = MyCashColors.BlueMid),
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) {
                 Text("Verify", fontWeight = FontWeight.Bold)
@@ -2731,19 +3188,24 @@ private fun AppLockScreen(
         Spacer(Modifier.height(32.dp))
 
         if (biometricEnabled) {
-            Box(
+            OutlinedButton(
+                onClick = { triggerBiometric() },
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(MyCashColors.Red)
-                    .clickable { triggerBiometric() },
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .height(48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Fingerprint,
-                    contentDescription = "Unlock with biometric",
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp)
+                    contentDescription = null,
+                    tint = MyCashColors.Red,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    "Unlock with biometric",
+                    fontWeight = FontWeight.SemiBold,
+                    color = MyCashColors.Red
                 )
             }
         }
@@ -2771,6 +3233,8 @@ internal fun diagnosticsExplanation(status: String, note: String?): String {
     return when {
         status == "SENT" -> "Success. Carrier confirmed the transaction."
         status == "UNCONFIRMED" -> "Timeout / Unknown outcome. PIN was submitted, but the carrier reply was not read in time."
+        status == "FAILED" && text.contains("Phone is locked", ignoreCase = true) -> "Phone locked. Older transfers stopped here; current ones stay queued and send automatically when the screen unlocks."
+        status == "FAILED" && text.contains("Another app is open", ignoreCase = true) -> "Another app was in front. It can hide the USSD PIN dialog. Close it and tap Retry."
         status == "FAILED" && wrongPin.containsMatchIn(text) -> "Incorrect PIN. Carrier rejected the transaction because of a wrong PIN."
         status == "FAILED" && lowBalance.containsMatchIn(text) -> "Insufficient balance. Carrier rejected the transaction because the wallet balance is too low."
         status == "FAILED" && text.contains("timeout", ignoreCase = true) -> "Timeout. The PIN dialog or carrier reply did not finish in time."

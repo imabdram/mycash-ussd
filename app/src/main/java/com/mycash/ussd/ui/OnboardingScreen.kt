@@ -27,6 +27,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -66,6 +67,8 @@ fun OnboardingScreen(
     var batteryIgnored by remember { mutableStateOf(PermissionHelpers.isIgnoringBatteryOptimizations(context)) }
     var pinText by remember { mutableStateOf("") }
     var pinSaved by remember { mutableStateOf(!settings.getPin().isNullOrEmpty()) }
+    var sahalPinText by remember { mutableStateOf("") }
+    var sahalPinSaved by remember { mutableStateOf(!settings.getSahalPin().isNullOrEmpty()) }
     var selectedSim by remember { mutableIntStateOf(settings.getSelectedSimSlot()) }
     var selectedGolisSim by remember { mutableIntStateOf(settings.getGolisSimSlot()) }
     var showSkipConfirm by remember { mutableStateOf(false) }
@@ -121,6 +124,51 @@ fun OnboardingScreen(
             modifier = Modifier.padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+
+        val readySteps = listOf(
+            runtimeGranted,
+            accessibilityEnabled,
+            batteryIgnored,
+            pinSaved,
+            sahalPinSaved
+        ).count { it }
+        val totalSteps = 5
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "Setup progress",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MyCashColors.TextPrimary
+                    )
+                    Text(
+                        "$readySteps of $totalSteps ready",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (readySteps == totalSteps) MyCashColors.Green else MyCashColors.TextSecondary
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { readySteps / totalSteps.toFloat() },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MyCashColors.Green,
+                    trackColor = MyCashColors.SurfaceVariant
+                )
+            }
+        }
 
         PermissionStepCard(
             title = "1. SMS, Phone & Notifications",
@@ -200,7 +248,55 @@ fun OnboardingScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    "5. SIM cards (dual-SIM phones)",
+                    "5. Sahal PIN (stored encrypted offline)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MyCashColors.TextPrimary
+                )
+                Text(
+                    "Required for *883* / *884* Sahal sends. Never falls back to the MyCash PIN.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MyCashColors.TextSecondary
+                )
+                OutlinedTextField(
+                    value = sahalPinText,
+                    onValueChange = { sahalPinText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Enter Sahal PIN") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (sahalPinText.isNotEmpty()) {
+                            settings.setSahalPin(sahalPinText)
+                            sahalPinSaved = true
+                            sahalPinText = ""
+                        }
+                    },
+                    enabled = sahalPinText.isNotEmpty(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (sahalPinSaved) "Update Sahal PIN" else "Save Sahal PIN")
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MyCashColors.Surface),
+            border = BorderStroke(1.dp, MyCashColors.Border),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "6. SIM cards (dual-SIM phones)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MyCashColors.TextPrimary
@@ -224,7 +320,7 @@ fun OnboardingScreen(
                             label = { Text(label) },
                             shape = RoundedCornerShape(50),
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MyCashColors.Red,
+                                selectedContainerColor = MyCashColors.BlueMid,
                                 selectedLabelColor = Color.White
                             )
                         )
@@ -249,7 +345,7 @@ fun OnboardingScreen(
                             label = { Text(label) },
                             shape = RoundedCornerShape(50),
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MyCashColors.Red,
+                                selectedContainerColor = MyCashColors.BlueMid,
                                 selectedLabelColor = Color.White
                             )
                         )
@@ -332,8 +428,24 @@ private fun PermissionStepCard(
                     title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = MyCashColors.TextPrimary
+                    color = MyCashColors.TextPrimary,
+                    modifier = Modifier.weight(1f)
                 )
+                if (done) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MyCashColors.GreenSoft)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            "Done",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MyCashColors.Green
+                        )
+                    }
+                }
             }
             Text(
                 description,

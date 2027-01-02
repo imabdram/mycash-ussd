@@ -32,9 +32,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // v1 and v2 share the same schema in practice; nothing to change.
+            }
+        }
+
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE transactions ADD COLUMN channel TEXT NOT NULL DEFAULT 'MYCASH'")
+                val columns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(transactions)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) columns.add(cursor.getString(nameIndex))
+                    }
+                }
+                if ("channel" !in columns) {
+                    db.execSQL("ALTER TABLE transactions ADD COLUMN channel TEXT NOT NULL DEFAULT 'MYCASH'")
+                }
             }
         }
 
@@ -104,6 +119,7 @@ abstract class AppDatabase : RoomDatabase() {
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "mycash_ussd.db")
                 .addMigrations(
+                    MIGRATION_1_2,
                     MIGRATION_2_3,
                     MIGRATION_3_4,
                     MIGRATION_4_5,

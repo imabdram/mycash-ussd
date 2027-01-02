@@ -570,6 +570,55 @@ onValueChange = { raw ->
 
 ---
 
+---
+
+## Post-report fixes (v1.0.6)
+
+Found after the 34 items above, from transaction report ID 74 and lock-screen behavior.
+
+| ID | Sev | Area | Bug |
+| --- | --- | --- | --- |
+| B-35 | High | USSD lock | Phone locks before or during the send; the PIN dialog stays hidden until timeout |
+| B-36 | High | Accessibility | Lock-screen text (for example a notification with "failed") is read as a carrier reply and saved as the note |
+| B-37 | Medium | USSD app front | Another app (for example Camera) in front hides the USSD dialog until timeout |
+| B-38 | Medium | Cleanup | Stale USSD dialog from a lock-aborted attempt stays on screen after unlock |
+| B-39 | Low | Versioning | Version must be raised by hand on every change |
+
+### B-35 — Locked phone fails the USSD send
+**Where:** `ussd/UssdQueue.kt` (`runAttempt`), `ussd/MyCashAccessibilityService.kt` (`isScreenLocked`)
+
+**Problem:** The queue woke the screen and dialed even when the keyguard was locked. A wake lock lights the screen but does not remove a secure lock screen. The USSD PIN dialog stayed hidden, the PIN wait timed out after 35 s, and the auto-retry dialed again.
+
+**Fix:** Check the keyguard (`KeyguardManager.isKeyguardLocked`; API 28+ also `isDeviceLocked`) before waking the screen, again after waking it, and every 200 ms during the PIN wait. When locked, keep the transaction `QUEUED` (status reverted from `SENDING` if needed) with note `Phone is locked — queued, will send when unlocked`, with no auto-retry; unlock receivers in `MyCashForegroundService` and `MyCashAccessibilityService` call `recoverQueued()` to send it automatically. `MainActivity.diagnosticsExplanation` notes older failed rows. If the phone locks after the PIN is submitted, the reply cannot be read and the transfer is saved as `UNCONFIRMED` (no auto-retry).
+
+### B-36 — Lock-screen text read as a carrier reply
+**Where:** `ussd/MyCashAccessibilityService.kt` (`onAccessibilityEvent`, `handleRoot`, `dismissDialogSafely`), `UssdQueue.scanFinalResultNow`
+
+**Problem:** `com.android.systemui` is on the trusted list. While the phone was locked, the service read the lock screen. A notification with a word like "failed" matched the carrier failure regex (when no editable field was present), completed the session, and saved the lock-screen text cut to 160 characters as the note (report ID 74: `*928*717102026*1#`, note started with lock-screen text).
+
+**Fix:** The service ignores all windows while the screen is locked (`isScreenLocked` guard in `onAccessibilityEvent`, `handleRoot`, `dismissDialogSafely`). The queue also skips `scanFinalResultNow` while locked.
+
+### B-37 — Another app in front hides the USSD dialog
+**Where:** `ussd/MyCashAccessibilityService.kt` (`blockingForegroundPackage`, `goHome`), `ussd/UssdQueue.kt` (`runAttempt`)
+
+**Problem:** If a non-phone app (for example Camera from the lock-screen shortcut) was in front on an unlocked screen, the dialer's USSD PIN dialog was hidden. The app correctly ignored that app's window, but the attempt timed out after 35 s.
+
+**Fix:** Before dialing, the queue asks the service for the package in front. Phone/dialer/telecom/SystemUI and home packages are accepted. For any other package, the service presses Home once, waits 1 s, and checks again. If an app is still in front, the attempt fails with `Another app is open (<package>) — close it and tap Retry`, with `canAutoRetry = false`. The app never touches controls in the other app. `diagnosticsExplanation` explains this note.
+
+### B-38 — Stale USSD dialog stays after unlock
+**Where:** `ussd/MyCashAccessibilityService.kt` (`dismissDialogSafely`, `dismissPendingStaleDialog`, `unlockReceiver`)
+
+**Problem:** When an attempt failed while the phone was locked, timeout cleanup could not close the dialog because the service ignores locked windows. After unlock, the old PIN prompt stayed on screen. Typing a PIN there could send a new transfer.
+
+**Fix:** `dismissDialogSafely` stores the USSD code of the locked session (`pendingDismissCode`). On `ACTION_USER_PRESENT` (or the next accessibility event), if no payment is active, the service finds the trusted dialer/SystemUI window for the same USSD code, clears typed text, and closes it with Cancel or Back only. It never clicks OK/Done. A new active session clears the pending code.
+
+### B-39 — Manual version bump
+**Where:** `bump-version.sh`, `app/build.gradle.kts`, `README.md`
+
+**Fix:** Added `bump-version.sh`. `./bump-version.sh` raises the patch version and `versionCode` by 1 and updates the version lines in `README.md`. `./bump-version.sh 1.1.0` sets a version name. It rejects a bad format or the same version. v1.0.6 was bumped with this script.
+
+---
+
 ## Test gaps
 
 The current unit tests cover parser samples, payout routing, matching column rules, USSD formatting, USSD dialog text, and import duplicate planning. They do **not** cover:
@@ -598,3 +647,4 @@ After fixing, run:
 ./gradlew testDebugUnitTest assembleDebug --offline
 ```
 Then test on a real phone: MyCash SMS, Sahal SMS, EVCPlus SMS, outgoing SMS ignored, duplicate SMS, wrong customer, retry, auto-retry, app lock background/foreground, SIM selection, accessibility PIN prompt, confirm prompt, wrong PIN reply, timeout, and backup restore.
+For B-35 to B-38, also test: lock the phone before sending (fails fast, no dialog note), lock during the PIN wait (fails fast; unlock closes the stale dialog with Cancel/Back), lock and unlock while a notification shows "failed" (not saved as the note), and open Camera then send (goes Home and sends, or fails with the clear note).

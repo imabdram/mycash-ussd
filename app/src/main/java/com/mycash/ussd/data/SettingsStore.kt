@@ -13,6 +13,10 @@ class SettingsStore(context: Context) {
     private val prefs: SharedPreferences
     var usingFallback: Boolean = false
         private set
+    // Plain (non-encrypted) prefs for non-sensitive flags that must be readable by all
+    // components (including the accessibility service) even if encrypted prefs fail.
+    private val plainPrefs: SharedPreferences = context.applicationContext
+        .getSharedPreferences("mycash_ussd_plain_prefs", Context.MODE_PRIVATE)
 
     init {
         val appContext = context.applicationContext
@@ -161,6 +165,22 @@ class SettingsStore(context: Context) {
         prefs.edit().putBoolean(KEY_BIOMETRIC_ENABLED, enabled).apply()
     }
 
+    /** Allow sending while the phone screen is locked (uses the USSD dialog if it shows over the lock; otherwise waits for the carrier SMS receipt). */
+    fun isAllowSendWhileLocked(): Boolean {
+        if (plainPrefs.contains(KEY_ALLOW_SEND_WHILE_LOCKED)) {
+            return plainPrefs.getBoolean(KEY_ALLOW_SEND_WHILE_LOCKED, false)
+        }
+        // Migrate a value previously stored in (possibly encrypted) prefs.
+        val legacy = prefs.getBoolean(KEY_ALLOW_SEND_WHILE_LOCKED, false)
+        plainPrefs.edit().putBoolean(KEY_ALLOW_SEND_WHILE_LOCKED, legacy).apply()
+        return legacy
+    }
+
+    fun setAllowSendWhileLocked(enabled: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_ALLOW_SEND_WHILE_LOCKED, enabled).apply()
+        prefs.edit().putBoolean(KEY_ALLOW_SEND_WHILE_LOCKED, enabled).apply()
+    }
+
     /** 0 = SIM 1 (default), 1 = SIM 2, -1 = explicit system default voice SIM. */
     fun getSelectedSimSlot(): Int = prefs.getInt(KEY_SIM_SLOT, 0)
 
@@ -203,6 +223,7 @@ class SettingsStore(context: Context) {
         const val KEY_LOW_BALANCE = "low_balance_threshold"
         const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
         const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
+        const val KEY_ALLOW_SEND_WHILE_LOCKED = "allow_send_while_locked"
         const val KEY_SIM_SLOT = "amtel_sim_slot"
         const val KEY_GOLIS_SIM_SLOT = "golis_sim_slot"
         const val KEY_GLOBAL_MAX_SEND_LIMIT = "global_max_send_limit"

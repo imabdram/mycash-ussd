@@ -6,6 +6,7 @@ import android.content.Intent
 import android.provider.Telephony
 import android.util.Log
 import com.mycash.ussd.MyCashApp
+import com.mycash.ussd.ussd.MyCashAccessibilityService
 import com.mycash.ussd.data.CustomerEntity
 import com.mycash.ussd.data.TransactionEntity
 import com.mycash.ussd.notifications.NotificationCategory
@@ -33,7 +34,24 @@ class SmsReceiver : BroadcastReceiver() {
 
         val parsed = runCatching {
             PaymentSmsParser.parse(sender, body, app.settings.getMyCashSender())
-        }.getOrNull() ?: return
+        }.getOrNull()
+
+        // An outgoing transfer receipt (carrier confirms money was sent) is not an incoming payment.
+        // Use it to resolve a transaction whose USSD reply window was missed.
+        if (parsed == null && isOutgoingReceipt(body)) {
+            val pendingResult = goAsync()
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    resolveOutgoingReceipt(app, body)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Failed to resolve outgoing receipt", t)
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+            return
+        }
+        if (parsed == null) return
         val pendingResult = goAsync()
 
         // Keep the offline background service alive when payments arrive with the UI closed.
@@ -143,6 +161,55 @@ class SmsReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "SmsReceiver"
+
+        private val RECEIPT_AMOUNT_REGEX = Regex("""(?:USD|\$)\s*([0-9]+(?:\.[0-9]+)?)""", RegexOption.IGNORE_CASE)
+        private val RECEIPT_PHONE_REGEX = Regex("""(?<!\d)((?:\+?252|0)?[679]\d{7,8})(?!\d)""")
+
+        fun isOutgoingReceipt(body: String): Boolean =
+            PaymentSmsParser.outgoingPatternPublic().containsMatchIn(body)
+
+        suspend fun resolveOutgoingReceipt(app: MyCashApp, body: String) {
+            val amount = RECEIPT_AMOUNT_REGEX.find(body)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+            val phone = RECEIPT_PHONE_REGEX.find(body)?.groupValues?.getOrNull(1)?.let { PhoneNormalizer.normalize(it) }
+            val success = !MyCashAccessibilityService.isCarrierFailureText(body)
+            val failure = MyCashAccessibilityService.isCarrierFailureText(body)
+
+            val since = System.currentTimeMillis() - 5 * 60 * 1000L
+            val candidates = app.database.transactionDao().getRecentPending(since)
+            val amountMatches = if (amount != null) candidates.filter { Math.abs(it.amount - amount) < 0.01 } else candidates
+            val phoneMatches = if (phone != null && phone.length >= 6) {
+                amountMatches.filter { tx ->
+                    val t = tx.targetNumber
+                    t == null || t.isBlank() || t == phone || t.contains(phone) || phone.contains(t)
+                }
+            } else amountMatches
+            // Pick a single candidate: prefer phone match, then amount-only match.
+            val chosen: TransactionEntity? = if (phoneMatches.isNotEmpty()) {
+                if (phoneMatches.size == 1) phoneMatches.first()
+                else null
+            } else if (amountMatches.size == 1) amountMatches.first() else null
+            if (chosen == null) return
+
+            // If more than one candidate remains after filtering, do not auto-update (ambiguous).
+            if (phoneMatches.size > 1 && amountMatches.size > 1) return
+
+            val newStatus = when {
+                failure -> "FAILED"
+                success -> "SENT"
+                else -> return
+            }
+            val note = body.replace(Regex("\\s+"), " ").trim().take(160)
+            app.database.transactionDao().updateStatus(chosen.id, newStatus, note)
+            runCatching {
+                Notifications.notifyTransfer(
+                    app,
+                    if (newStatus == "SENT") NotificationCategory.SENT else NotificationCategory.FAILED,
+                    if (newStatus == "SENT") "Transfer confirmed via SMS" else "Transfer failed via SMS",
+                    "${chosen.channel} ${"%.2f".format(chosen.amount)}: $note",
+                    app.settings
+                )
+            }
+        }
 
         data class PayoutRouting(
             val channel: String,

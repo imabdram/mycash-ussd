@@ -34,3 +34,8 @@
 - [x] B-32 — README matches the current timeouts, notifications, and build command.
 - [x] B-33 — Queue rejects invalid amounts before dialing.
 - [x] B-34 — Migration normalizes old phone numbers when copying them.
+- [x] B-35 — Phone-locked sends fail before dialing and during the PIN wait; no auto-retry.
+- [x] B-36 — Lock-screen text is never read as a carrier reply or saved as the transaction note.
+- [x] B-37 — A blocking app in front (for example Camera) is sent Home before dialing; a still-blocking app fails clearly.
+- [x] B-38 — A stale USSD dialog from a lock-aborted attempt is closed after unlock (Cancel/Back only).
+- [x] B-39 — Version bump script keeps `versionCode`, `versionName`, and README in sync.
